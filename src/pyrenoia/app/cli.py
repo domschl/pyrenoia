@@ -5,13 +5,16 @@ from __future__ import annotations
 import importlib.util
 import json
 from pathlib import Path
+from typing import Any
 
 import torch
 
 from pyrenoia.app.demo import MULTILINGUAL_DEMO_QUESTIONS, build_multilingual_demo_library
 from pyrenoia.app.tui import ResearchTUI
 from pyrenoia.config import load_local_paths
-from pyrenoia.model import PyrenoiaByteLM, PyrenoiaLM, load_checkpoint_model_and_tokenizer
+from pyrenoia.harness import load_any_model, run_harness_rollout
+from pyrenoia.hf import HFModelAdapter
+from pyrenoia.model import PyrenoiaByteLM, PyrenoiaLM
 from pyrenoia.model.memory_bridge import (
     LatentQueryHead,
     MemoryBridgeConfig,
@@ -22,7 +25,7 @@ from pyrenoia.model.memory_bridge import (
 from pyrenoia.tokenizer import ByteTokenizer, PyrenoiaTokenizer
 from pyrenoia.tools import EmbeddingGemma2Embedder, HybridMarkdownIndex, SearchHit, ToolExecutor
 from pyrenoia.tools.dsl import safe_dsl
-from pyrenoia.tools.rollout import RolloutTrace, run_agent_rollout
+from pyrenoia.tools.rollout import RolloutTrace
 
 _DEFAULT_CHECKPOINT_CANDIDATES: tuple[str, ...] = (
     "pyrenoia_75m_byte_v1_polish/latest.pt",
@@ -260,25 +263,33 @@ def _collect_sources(index: HybridMarkdownIndex | None, doc_ids: list[str] | set
 
 
 def _load_model_universal(
-    checkpoint_path: Path,
+    checkpoint_path: str | Path,
     tokenizer_path: Path | None,
     device: torch.device,
-) -> tuple[PyrenoiaLM | PyrenoiaByteLM, PyrenoiaTokenizer | ByteTokenizer]:
-    model, tokenizer, _ = load_checkpoint_model_and_tokenizer(
+    *,
+    adapter_path: Path | None = None,
+    load_in_4bit: bool = False,
+) -> tuple[Any, Any]:
+    model, tokenizer, _ = load_any_model(
         checkpoint_path,
         device=device,
         tokenizer_path=tokenizer_path,
+        adapter_path=adapter_path,
+        load_in_4bit=load_in_4bit,
     )
     model.eval()
     return model, tokenizer
 
 
 def run_single_query(
-    checkpoint_path: Path,
+    checkpoint_path: str | Path,
     tokenizer_path: Path | None,
     question: str,
     index_dir: Path | None = None,
     *,
+    adapter_path: Path | None = None,
+    load_in_4bit: bool = False,
+    compact_threshold_tokens: int | None = None,
     use_embeddinggemma2: bool | None = None,
     mrl_dim: int = 256,
     temperature: float = 0.0,
@@ -292,12 +303,18 @@ def run_single_query(
 ) -> RolloutTrace | None:
     tui = ResearchTUI(plain=plain)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    model, tokenizer = _load_model_universal(checkpoint_path, tokenizer_path, device)
+    model, tokenizer = _load_model_universal(
+        checkpoint_path,
+        tokenizer_path,
+        device,
+        adapter_path=adapter_path,
+        load_in_4bit=load_in_4bit,
+    )
     index = _open_hybrid_index(index_dir, use_embeddinggemma2=use_embeddinggemma2, mrl_dim=mrl_dim)
 
     try:
         if use_kv_cache and index is not None:
-            if isinstance(model, PyrenoiaByteLM) or isinstance(tokenizer, ByteTokenizer):
+            if isinstance(model, (PyrenoiaByteLM, HFModelAdapter)) or isinstance(tokenizer, ByteTokenizer):
                 tui.print_info("[note] --kv-cache is only supported on dense PyrenoiaLM checkpoints; using 4-tool hybrid mode.")
             else:
                 session = _LatentKVSession(
@@ -311,8 +328,8 @@ def run_single_query(
                     print(f"KV Docs  : {', '.join(docs)}")
                 return None
 
-        max_new = 220 if isinstance(model, PyrenoiaByteLM) else 160
-        trace = run_agent_rollout(
+        max_new = 220 if isinstance(model, (PyrenoiaByteLM, HFModelAdapter)) else 160
+        trace = run_harness_rollout(
             model,
             tokenizer,
             question,
@@ -321,6 +338,7 @@ def run_single_query(
             max_tool_turns=4,
             max_new_tokens_per_turn=max_new,
             temperature=temperature,
+            compact_threshold_tokens=compact_threshold_tokens,
         )
         tui.render_trace(trace, show_think=show_think, show_trace=show_trace, show_question=True)
         if show_sources and index is not None:
@@ -344,10 +362,13 @@ def _load_examples(demo_dir: Path | None = None) -> list[dict[str, str]]:
 
 
 def run_interactive_chat(
-    checkpoint_path: Path,
+    checkpoint_path: str | Path,
     tokenizer_path: Path | None,
     index_dir: Path | None = None,
     *,
+    adapter_path: Path | None = None,
+    load_in_4bit: bool = False,
+    compact_threshold_tokens: int | None = None,
     use_embeddinggemma2: bool | None = None,
     mrl_dim: int = 256,
     temperature: float = 0.0,
@@ -361,13 +382,19 @@ def run_interactive_chat(
 ) -> None:
     tui = ResearchTUI(plain=plain)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    model, tokenizer = _load_model_universal(checkpoint_path, tokenizer_path, device)
+    model, tokenizer = _load_model_universal(
+        checkpoint_path,
+        tokenizer_path,
+        device,
+        adapter_path=adapter_path,
+        load_in_4bit=load_in_4bit,
+    )
     index = _open_hybrid_index(index_dir, use_embeddinggemma2=use_embeddinggemma2, mrl_dim=mrl_dim)
 
     executor = ToolExecutor(index)
     kv_session: _LatentKVSession | None = None
     if use_kv_cache and index is not None:
-        if isinstance(model, PyrenoiaByteLM) or isinstance(tokenizer, ByteTokenizer):
+        if isinstance(model, (PyrenoiaByteLM, HFModelAdapter)) or isinstance(tokenizer, ByteTokenizer):
             tui.print_info("[note] --kv-cache is only supported on dense PyrenoiaLM checkpoints; using 4-tool hybrid mode.")
         else:
             kv_session = _LatentKVSession(
@@ -375,6 +402,7 @@ def run_interactive_chat(
             )
 
     is_byte = isinstance(model, PyrenoiaByteLM)
+    model_name = getattr(getattr(model, "cfg", None), "name", None) or getattr(model, "model_name", str(checkpoint_path))
     ret_tag = "none (pure cognitive core + pyrenoia-DSL)"
     if index is not None:
         vec_tag = (
@@ -386,7 +414,7 @@ def run_interactive_chat(
         ret_tag = f"{vec_tag} ({n_docs:,} docs)"
     mode_tag = f"kv-cache(k={kv_top_k})" if kv_session is not None else "4-tool + pyrenoia-DSL"
     tui.print_banner(
-        model_name=model.cfg.name,
+        model_name=model_name,
         params_m=model.num_parameters() / 1e6,
         is_byte=is_byte,
         device=str(device),
@@ -397,7 +425,7 @@ def run_interactive_chat(
         tui.print_examples(_load_examples(demo_dir))
 
     last_trace: RolloutTrace | None = None
-    max_new = 220 if is_byte else 160
+    max_new = 220 if isinstance(model, (PyrenoiaByteLM, HFModelAdapter)) else 160
 
     try:
         while True:
@@ -459,7 +487,7 @@ def run_interactive_chat(
                 print(f"coregrad> {answer}")
                 continue
 
-            trace = run_agent_rollout(
+            trace = run_harness_rollout(
                 model,
                 tokenizer,
                 question,
@@ -468,6 +496,7 @@ def run_interactive_chat(
                 max_tool_turns=4,
                 max_new_tokens_per_turn=max_new,
                 temperature=temperature,
+                compact_threshold_tokens=compact_threshold_tokens,
             )
             last_trace = trace
             tui.render_trace(trace, show_think=show_think, show_trace=show_trace, show_question=False)

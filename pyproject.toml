@@ -53,6 +53,12 @@ retrieval = [
     "pillow>=11.0",
     "torchvision>=0.20",
 ]
+hf = [
+    "transformers>=5.20",
+    "peft>=0.14",
+    "accelerate>=1.2",
+    "bitsandbytes>=0.45",
+]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/pyrenoia"]

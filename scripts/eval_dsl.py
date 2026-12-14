@@ -13,9 +13,9 @@ from typing import Any
 import torch
 
 from pyrenoia.config import load_local_paths
-from pyrenoia.model import load_checkpoint_model_and_tokenizer
+from pyrenoia.harness import load_any_model, run_harness_rollout
 from pyrenoia.tools import ToolExecutor
-from pyrenoia.tools.rollout import answer_matches, run_agent_rollout
+from pyrenoia.tools.rollout import answer_matches
 
 
 def _dsl_answer_matches(final_answer: str, expected: str, level: str) -> bool:
@@ -34,8 +34,11 @@ def _dsl_answer_matches(final_answer: str, expected: str, level: str) -> bool:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Evaluate checkpoint on locked Phase 5 pyrenoia-DSL benchmark.")
-    parser.add_argument("--checkpoint", type=Path, required=True)
+    parser = argparse.ArgumentParser(description="Evaluate checkpoint or HF model on locked Phase 5 pyrenoia-DSL benchmark.")
+    parser.add_argument("--checkpoint", type=str, required=True, help="Path to .pt checkpoint or HF model ID/dir")
+    parser.add_argument("--adapter", type=Path, default=None, help="Optional PEFT LoRA adapter directory")
+    parser.add_argument("--4bit", dest="load_in_4bit", action="store_true", help="Load HF model in 4-bit NF4")
+    parser.add_argument("--one-shot", action="store_true", help="Append 1-shot format example to system prompt")
     parser.add_argument("--eval-json", type=Path, default=None)
     parser.add_argument("--max-tasks", type=int, default=None)
     parser.add_argument("--out", type=Path, default=None)
@@ -48,8 +51,15 @@ def main() -> int:
         torch.backends.cuda.matmul.allow_tf32 = True
         torch.backends.cudnn.allow_tf32 = True
 
-    model, tokenizer, _ = load_checkpoint_model_and_tokenizer(args.checkpoint, device)
+    model, tokenizer, _ = load_any_model(
+        args.checkpoint,
+        device=device,
+        adapter_path=args.adapter,
+        load_in_4bit=args.load_in_4bit,
+    )
     model.eval()
+    model_name = getattr(getattr(model, "cfg", None), "name", None) or getattr(model, "model_name", args.checkpoint)
+    ckpt_label = Path(args.checkpoint).parent.name if Path(args.checkpoint).exists() else args.checkpoint.replace("/", "__")
 
     eval_path = args.eval_json or (paths.data_dir / "phase5" / "dsl_eval_tasks.json")
     tasks: list[dict[str, Any]] = json.loads(eval_path.read_text(encoding="utf-8"))["tasks"]
@@ -66,7 +76,7 @@ def main() -> int:
     for t in tasks:
         level = str(t["level"])
         max_toks = 260 if level == "logic" else 180
-        tr = run_agent_rollout(
+        tr = run_harness_rollout(
             model,
             tokenizer,
             str(t["question"]),
@@ -75,6 +85,7 @@ def main() -> int:
             max_tool_turns=2,
             max_new_tokens_per_turn=max_toks,
             temperature=0.0,
+            one_shot_example=args.one_shot,
         )
         ok = int(_dsl_answer_matches(tr.final_answer, str(t["expected_answer"]), level))
         hits += ok
@@ -95,7 +106,7 @@ def main() -> int:
     }
     report = {
         "checkpoint": str(args.checkpoint),
-        "model_name": model.cfg.name,
+        "model_name": model_name,
         "params_m": round(model.num_parameters() / 1e6, 2),
         "overall_accuracy": round(hits / max(len(tasks), 1), 4),
         "hits": hits,
@@ -108,12 +119,12 @@ def main() -> int:
         "elapsed_s": round(time.perf_counter() - t0, 1),
     }
 
-    out_path = args.out or (paths.runs_dir / "eval" / f"dsl_eval_{args.checkpoint.parent.name}.json")
+    out_path = args.out or (paths.runs_dir / "eval" / f"dsl_eval_{ckpt_label}.json")
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
     lvl_str = " | ".join(f"{k}={v*100:.1f}%" for k, v in level_scores.items())
     print(
-        f"[eval_dsl] {model.cfg.name} ({args.checkpoint.parent.name}): "
+        f"[eval_dsl] {model_name} ({ckpt_label}): "
         f"overall={report['overall_accuracy']*100:.1f}% ({hits}/{len(tasks)}) | "
         f"tool_valid={report['tool_valid_rate']*100:.1f}% ({tool_valid}/{tool_total}) | "
         f"{lvl_str} -> {out_path}",

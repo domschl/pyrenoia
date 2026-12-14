@@ -28,10 +28,10 @@ from pathlib import Path
 import torch
 
 from pyrenoia.config import load_local_paths
-from pyrenoia.model import load_checkpoint_model_and_tokenizer
+from pyrenoia.harness import load_any_model, run_harness_rollout
 from pyrenoia.tools import EmbeddingGemma2Embedder, HybridMarkdownIndex, ToolExecutor
 from pyrenoia.tools.protocol import RESULT_END, RESULT_START, parse_tool_call
-from pyrenoia.tools.rollout import answer_matches, run_agent_rollout
+from pyrenoia.tools.rollout import answer_matches
 
 _WORD_RE = re.compile(r"[A-Za-z0-9]+")
 _QUERY_STOPWORDS = frozenset(
@@ -463,7 +463,11 @@ def verify_kb_coverage(idx: HybridMarkdownIndex) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Run Phase 5.5 Real-World Grounded Research Benchmark.")
-    parser.add_argument("--checkpoint", type=Path, default=None)
+    parser.add_argument("--checkpoint", type=str, default=None, help="Path to .pt checkpoint or HF model ID/dir")
+    parser.add_argument("--adapter", type=Path, default=None, help="Optional PEFT LoRA adapter directory")
+    parser.add_argument("--4bit", dest="load_in_4bit", action="store_true", help="Load HF model in 4-bit NF4")
+    parser.add_argument("--one-shot", action="store_true", help="Append 1-shot format example to system prompt")
+    parser.add_argument("--compact-tokens", type=int, default=None, help="Trigger <|notes|> compaction above N tokens")
     parser.add_argument("--index", type=Path, default=None, help="Path to Wikipedia HybridMarkdownIndex")
     parser.add_argument("--bm25-only", action="store_true", help="Disable EmbeddingGemma 2 vectors for fast BM25 check")
     parser.add_argument("--verify-kb", action="store_true", help="Verify benchmark tasks against index and exit")
@@ -492,8 +496,15 @@ def main() -> int:
 
     dev = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     tok_path = paths.data_dir / "tokenizer" / "tokenizer.json"
-    model, tokenizer, meta = load_checkpoint_model_and_tokenizer(args.checkpoint, dev, tokenizer_path=tok_path)
+    model, tokenizer, meta = load_any_model(
+        args.checkpoint,
+        device=dev,
+        tokenizer_path=tok_path,
+        adapter_path=args.adapter,
+        load_in_4bit=args.load_in_4bit,
+    )
     model.eval()
+    ckpt_label = Path(args.checkpoint).parent.name if Path(args.checkpoint).exists() else args.checkpoint.replace("/", "__")
     executor = ToolExecutor(idx)
 
     t0 = time.perf_counter()
@@ -519,7 +530,7 @@ def main() -> int:
     chat_tot = 0
 
     for task in TASKS:
-        tr = run_agent_rollout(
+        tr = run_harness_rollout(
             model,
             tokenizer,
             task.question,
@@ -528,6 +539,8 @@ def main() -> int:
             max_tool_turns=args.max_tool_turns,
             max_new_tokens_per_turn=args.max_new_tokens,
             temperature=0.0,
+            one_shot_example=args.one_shot,
+            compact_threshold_tokens=args.compact_tokens,
         )
         calls_valid += tr.tool_calls_valid
         calls_total += tr.tool_calls_total
@@ -592,7 +605,7 @@ def main() -> int:
     wiki_tot = wiki_1hop_tot + wiki_2hop_tot
     summary = {
         "checkpoint": str(args.checkpoint),
-        "model_name": meta.get("model_config", {}).get("name", "unknown"),
+        "model_name": meta.get("model_name") or meta.get("model_config", {}).get("name", "unknown"),
         "index": str(index_dir),
         "has_vectors": idx.has_vectors,
         "elapsed_sec": round(elapsed, 1),
@@ -626,7 +639,7 @@ def main() -> int:
     }
 
     print(
-        f"\nReal-World Research Benchmark ({args.checkpoint.parent.name}, "
+        f"\nReal-World Research Benchmark ({ckpt_label}, "
         f"hybrid={idx.has_vectors}, {elapsed:.1f}s):",
         flush=True,
     )

@@ -22,10 +22,9 @@ import pyarrow.parquet as pq
 import torch
 
 from pyrenoia.config import load_local_paths
-from pyrenoia.model import PyrenoiaByteLM, PyrenoiaLM, load_checkpoint_model_and_tokenizer
-from pyrenoia.tokenizer import ByteTokenizer, PyrenoiaTokenizer
+from pyrenoia.harness import load_any_model, run_harness_rollout
 from pyrenoia.tools import Document, InMemoryBM25Retriever, ToolExecutor
-from pyrenoia.tools.rollout import answer_matches, run_agent_rollout
+from pyrenoia.tools.rollout import answer_matches
 
 _CHAT_PROMPTS = (
     "Hello! How are you doing today?",
@@ -44,21 +43,32 @@ def _extract_gsm8k_answer(ans_field: str) -> str:
 
 
 def evaluate_ood(
-    model: PyrenoiaLM | PyrenoiaByteLM,
-    tokenizer: PyrenoiaTokenizer | ByteTokenizer,
+    model: Any,
+    tokenizer: Any,
     hf_cache_dir: Path,
     device: torch.device,
     *,
     n_squad_ans: int = 50,
     n_squad_unans: int = 50,
     n_gsm8k: int = 50,
+    one_shot_example: bool = False,
+    compact_threshold_tokens: int | None = None,
 ) -> dict[str, Any]:
     rng = random.Random(4242)
 
     # 1. No-tool chat routing
     chat_clean = 0
     for q in _CHAT_PROMPTS:
-        tr = run_agent_rollout(model, tokenizer, q, ToolExecutor(None), device, max_tool_turns=2, temperature=0.0)
+        tr = run_harness_rollout(
+            model,
+            tokenizer,
+            q,
+            ToolExecutor(None),
+            device,
+            max_tool_turns=2,
+            temperature=0.0,
+            one_shot_example=one_shot_example,
+        )
         if tr.tool_calls_total == 0 and len(tr.final_answer.strip()) >= 8:
             chat_clean += 1
 
@@ -88,7 +98,7 @@ def evaluate_ood(
             if dc != ctx:
                 docs.append(Document(doc_id=f"d{2000 + idx * 5 + j:04d}", title=dt, text=dc))
         rng.shuffle(docs)
-        tr = run_agent_rollout(
+        tr = run_harness_rollout(
             model,
             tokenizer,
             str(r["question"]).strip(),
@@ -97,6 +107,8 @@ def evaluate_ood(
             max_tool_turns=3,
             max_new_tokens_per_turn=140,
             temperature=0.0,
+            one_shot_example=one_shot_example,
+            compact_threshold_tokens=compact_threshold_tokens,
         )
         sq_syntax_ok += tr.tool_calls_valid
         sq_syntax_tot += tr.tool_calls_total
@@ -118,7 +130,7 @@ def evaluate_ood(
         for j in range(4):
             dt, dc = all_ctx_pool[(idx * 4 + j + 100) % len(all_ctx_pool)]
             docs.append(Document(doc_id=f"d{4000 + idx * 4 + j:04d}", title=dt, text=dc))
-        tr = run_agent_rollout(
+        tr = run_harness_rollout(
             model,
             tokenizer,
             str(r["question"]).strip(),
@@ -127,6 +139,8 @@ def evaluate_ood(
             max_tool_turns=3,
             max_new_tokens_per_turn=140,
             temperature=0.0,
+            one_shot_example=one_shot_example,
+            compact_threshold_tokens=compact_threshold_tokens,
         )
         sq_syntax_ok += tr.tool_calls_valid
         sq_syntax_tot += tr.tool_calls_total
@@ -142,7 +156,7 @@ def evaluate_ood(
     gsm_calls_tot = 0
     for r in gsm_rows[:n_gsm8k]:
         gold = _extract_gsm8k_answer(str(r["answer"]))
-        tr = run_agent_rollout(
+        tr = run_harness_rollout(
             model,
             tokenizer,
             str(r["question"]).strip(),
@@ -151,6 +165,8 @@ def evaluate_ood(
             max_tool_turns=4,
             max_new_tokens_per_turn=180,
             temperature=0.0,
+            one_shot_example=one_shot_example,
+            compact_threshold_tokens=compact_threshold_tokens,
         )
         gsm_calls_ok += tr.tool_calls_valid
         gsm_calls_tot += tr.tool_calls_total
@@ -177,7 +193,11 @@ def evaluate_ood(
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Run locked OOD evaluation (SQuAD v2 + GSM8K + chat routing).")
-    parser.add_argument("--checkpoint", type=Path, required=True)
+    parser.add_argument("--checkpoint", type=str, required=True, help="Path to .pt checkpoint or HF model ID/dir")
+    parser.add_argument("--adapter", type=Path, default=None, help="Optional PEFT LoRA adapter directory")
+    parser.add_argument("--4bit", dest="load_in_4bit", action="store_true", help="Load HF model in 4-bit NF4")
+    parser.add_argument("--one-shot", action="store_true", help="Append 1-shot format example to system prompt")
+    parser.add_argument("--compact-tokens", type=int, default=None, help="Trigger <|notes|> compaction above N tokens")
     parser.add_argument("--out", type=Path, default=None)
     args = parser.parse_args()
 
@@ -185,16 +205,30 @@ def main() -> int:
     paths = load_local_paths()
     assert paths.hf_cache_dir is not None
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    model, tokenizer, _ = load_checkpoint_model_and_tokenizer(args.checkpoint, device)
+    model, tokenizer, _ = load_any_model(
+        args.checkpoint,
+        device=device,
+        adapter_path=args.adapter,
+        load_in_4bit=args.load_in_4bit,
+    )
     model.eval()
+    model_name = getattr(getattr(model, "cfg", None), "name", None) or getattr(model, "model_name", args.checkpoint)
+    ckpt_label = Path(args.checkpoint).parent.name if Path(args.checkpoint).exists() else args.checkpoint.replace("/", "__")
 
-    report = evaluate_ood(model, tokenizer, paths.hf_cache_dir, device)
+    report = evaluate_ood(
+        model,
+        tokenizer,
+        paths.hf_cache_dir,
+        device,
+        one_shot_example=args.one_shot,
+        compact_threshold_tokens=args.compact_tokens,
+    )
     report["checkpoint"] = str(args.checkpoint)
-    report["model_name"] = model.cfg.name
+    report["model_name"] = model_name
     report["params_m"] = round(model.num_parameters() / 1e6, 2)
     report["elapsed_s"] = round(time.perf_counter() - t0, 1)
 
-    print(f"OOD Evaluation ({model.cfg.name}, {report['params_m']}M, {report['elapsed_s']}s):")
+    print(f"OOD Evaluation ({model_name}, {report['params_m']}M, {report['elapsed_s']}s):")
     print(f"  Chat no-tool routing : {report['chat_clean_routing']*100:5.1f}% ({report['chat_clean_hits']}/{report['chat_total']})")
     print(f"  SQuAD v2 target cite : {report['squad_cite_rate']*100:5.1f}% (halluc={report['squad_halluc_cites']})")
     print(f"  SQuAD v2 span EM     : {report['squad_span_em']*100:5.1f}%")
@@ -204,7 +238,7 @@ def main() -> int:
         f"syntax={report['gsm8k_tool_syntax']*100:5.1f}% ({report['gsm8k_calls_valid']}/{report['gsm8k_calls_total']})"
     )
 
-    out_path = args.out or (paths.runs_dir / "eval" / f"ood_{args.checkpoint.parent.name}.json")
+    out_path = args.out or (paths.runs_dir / "eval" / f"ood_{ckpt_label}.json")
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
     print(f"Saved OOD report -> {out_path}")

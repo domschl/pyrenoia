@@ -15,15 +15,14 @@ from typing import Any
 
 import torch
 
-from pyrenoia.model import PyrenoiaLM
-from pyrenoia.tokenizer import PyrenoiaTokenizer
+from pyrenoia.harness.runner import run_harness_rollout
 from pyrenoia.tools import Document, InMemoryBM25Retriever, ToolExecutor
-from pyrenoia.tools.rollout import answer_matches, run_agent_rollout
+from pyrenoia.tools.rollout import answer_matches
 
 
 def evaluate_gate2(
-    model: PyrenoiaLM,
-    tokenizer: PyrenoiaTokenizer,
+    model: Any,
+    tokenizer: Any,
     eval_tasks_path: Path,
     device: torch.device,
     *,
@@ -31,6 +30,8 @@ def evaluate_gate2(
     max_calc_tasks: int | None = None,
     max_retrieval_tasks: int | None = None,
     max_new_tokens_per_turn: int = 160,
+    one_shot_example: bool = False,
+    compact_threshold_tokens: int | None = None,
 ) -> dict[str, Any]:
     data = json.loads(eval_tasks_path.read_text(encoding="utf-8"))
     calc_tasks = data.get("calc_tasks", [])[:max_calc_tasks]
@@ -49,7 +50,7 @@ def evaluate_gate2(
 
     for task in calc_tasks:
         executor = ToolExecutor(None) if enable_tools else None
-        tr = run_agent_rollout(
+        tr = run_harness_rollout(
             model,
             tokenizer,
             task["question"],
@@ -58,6 +59,8 @@ def evaluate_gate2(
             max_tool_turns=4 if enable_tools else 0,
             max_new_tokens_per_turn=max_new_tokens_per_turn,
             temperature=0.0,
+            compact_threshold_tokens=compact_threshold_tokens,
+            one_shot_example=one_shot_example,
         )
         total_calls += tr.tool_calls_total
         valid_calls += tr.tool_calls_valid
@@ -78,7 +81,7 @@ def evaluate_gate2(
     for task in ret_tasks:
         docs = [Document(**d) for d in task["documents"]]
         executor = ToolExecutor(InMemoryBM25Retriever(docs)) if enable_tools else None
-        tr = run_agent_rollout(
+        tr = run_harness_rollout(
             model,
             tokenizer,
             task["question"],
@@ -87,6 +90,8 @@ def evaluate_gate2(
             max_tool_turns=4 if enable_tools else 0,
             max_new_tokens_per_turn=max_new_tokens_per_turn,
             temperature=0.0,
+            compact_threshold_tokens=compact_threshold_tokens,
+            one_shot_example=one_shot_example,
         )
         total_calls += tr.tool_calls_total
         valid_calls += tr.tool_calls_valid

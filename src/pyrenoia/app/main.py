@@ -103,10 +103,13 @@ def main() -> int:
     p_chat = sub.add_parser("chat", help="Start interactive multilingual research session")
     p_chat.add_argument(
         "--checkpoint",
-        type=Path,
+        type=str,
         default=None,
-        help="Path to checkpoint (defaults to flagship pyrenoia-75m-byte v1.0 if present)",
+        help="Path to .pt checkpoint or HF model ID/dir (defaults to flagship pyrenoia-75m-byte v1.0 if present)",
     )
+    p_chat.add_argument("--adapter", type=Path, default=None, help="Optional PEFT LoRA adapter directory")
+    p_chat.add_argument("--4bit", dest="load_in_4bit", action="store_true", help="Load HF model in 4-bit NF4")
+    p_chat.add_argument("--compact-tokens", type=int, default=None, help="Trigger <|notes|> compaction above N tokens")
     p_chat.add_argument("--index", type=Path, default=None, help="Path to built Markdown index directory")
     p_chat.add_argument(
         "--demo",
@@ -272,6 +275,9 @@ def main() -> int:
             tok_path,
             args.ask,
             index_dir=index_dir,
+            adapter_path=args.adapter,
+            load_in_4bit=args.load_in_4bit,
+            compact_threshold_tokens=args.compact_tokens,
             use_embeddinggemma2=dense_flag,
             mrl_dim=args.mrl_dim,
             temperature=args.temperature,
@@ -289,6 +295,9 @@ def main() -> int:
         ckpt_path,
         tok_path,
         index_dir=index_dir,
+        adapter_path=args.adapter,
+        load_in_4bit=args.load_in_4bit,
+        compact_threshold_tokens=args.compact_tokens,
         use_embeddinggemma2=dense_flag,
         mrl_dim=args.mrl_dim,
         temperature=args.temperature,

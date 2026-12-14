@@ -29,7 +29,7 @@ Compact `0.5B–4B` models lose major performance when paired with ad-hoc prompt
    - When rolling context crosses a configurable threshold (e.g., `2,048–3,072` tokens) or after multi-hop retrieval bursts, the harness triggers a **compaction step** where the model distills raw `<|result|>` passages into a tight, `doc_id`-cited `<|notes|>` working-memory block before continuing.
    - Because the model is explicitly trained on compaction turns, deep multi-step research fits cleanly inside a `4k–8k` KV-cache budget on weak hardware without context rot or lost citations.
 3. **Always-On Hardware Footprint Target:**
-   - Quantized `GGUF` (`Q4_K_M` / `Q8_0`) core (`~0.5–2.5 GB` RAM/VRAM) + co-resident `EmbeddingGemma 2` (`~0.6 GB`) + SQLite FTS5 index = **`< 4 GB` total footprint** for `0.6B–1.7B` cores (and **`< 6 GB`** for `3B–4B`), enabling fast, always-on CPU/GPU inference with **zero model-swapping overhead**.
+   - Quantized `GGUF` (`Q4_K_M` / `Q4_0` / `Q8_0`) core (`~0.3–3.35 GB` RAM/VRAM) + co-resident `EmbeddingGemma 2` (`~0.6 GB`) + SQLite FTS5 index = **`< 4 GB` total footprint** for `0.6B–2B` cores (and **`< 6 GB`** for `3B–4B / E2B`), enabling fast, always-on CPU/GPU inference with **zero model-swapping overhead**.
 4. **Harness–Training Lockstep:**
    - Every Stage 2 SFT trajectory (multi-hop query reformulation, empty/noisy result recovery, and `<|notes|>` compaction) and every Stage 3 RLVR rollout executes inside the **exact same harness** (`src/pyrenoia/harness/`) used by `pyrenoia chat`.
 
@@ -39,24 +39,30 @@ Compact `0.5B–4B` models lose major performance when paired with ad-hoc prompt
 
 Before committing to full multi-stage post-training, wire up the lean harness + unified Hugging Face adapter and evaluate candidate open bases on our **exact existing problem sets** (`eval_real_research.py`, `eval_dsl.py`, `eval_gate2.py`, `eval_ood.py`).
 
-### 2.1 Candidate Slate (`12 GB` Training / `4–6 GB` Deployment Compatible, Open Licenses)
+### 2.1 Candidate Slate (`12 GB` Training / `4–6 GB` Deployment Compatible, 100% Apache-2.0 / MIT, Ungated)
 
-| Tier | Model | Params | License | Train Fit (`12 GB` VRAM) | Always-On Deploy (`Q4_K_M`) | Why Test |
+| Tier | Model | Params | License | Train Fit (`12 GB` VRAM) | Always-On Deploy (`Q4_K_M` / `Q4_0`) | Why Test |
 | :--- | :--- | :---: | :---: | :--- | :---: | :--- |
-| **Sub-1B Fast** | `HuggingFaceTB/SmolLM2-360M-Instruct` | `0.36B` | Apache-2.0 | BF16 Full / LoRA | `~0.3 GB` | Ultra-fast tiny anchor for weak CPUs |
-| **Sub-1B Fast** | `Qwen/Qwen2.5-0.5B-Instruct` | `0.5B` | Apache-2.0 | BF16 Full / LoRA | `~0.4 GB` | Compact `18T`-tok base; fast full-FT & GRPO |
-| **Sub-1B Fast** | `Qwen/Qwen3-0.6B` | `0.6B` | Apache-2.0 | BF16 Full / LoRA | `~0.5 GB` | `36T`-tok base with native `<think>` support |
-| **1B–2B Sweet Spot** | `google/gemma-3-1b-it` | `1.0B` | Gemma | BF16 LoRA | `~0.8 GB` | Strong distilled 1B prose & reading comprehension |
-| **1B–2B Sweet Spot** | `Qwen/Qwen2.5-1.5B-Instruct` | `1.5B` | Apache-2.0 | BF16 LoRA | `~1.1 GB` | Proven math/coding/instruction sweet spot |
-| **1B–2B Sweet Spot** | `Qwen/Qwen3-1.7B` | `1.7B` | Apache-2.0 | BF16 LoRA | `~1.2 GB` | Native reasoning + strong `36T`-tok world model |
-| **1B–2B Sweet Spot** | `HuggingFaceTB/SmolLM2-1.7B-Instruct` | `1.7B` | Apache-2.0 | BF16 LoRA | `~1.2 GB` | Clean `11T`-tok open-recipe reference |
-| **3B–4B Upper Bound** | `Qwen/Qwen2.5-3B-Instruct` | `3.0B` | Qwen Research | 4-bit QLoRA | `~2.0 GB` | Reading/abstention ceiling check |
-| **3B–4B Upper Bound** | `microsoft/Phi-4-mini-instruct` | `3.8B` | MIT | 4-bit QLoRA | `~2.4 GB` | Strong MIT-licensed reasoning/math base |
-| **3B–4B Upper Bound** | `Qwen/Qwen3-4B` | `4.0B` | Apache-2.0 | 4-bit QLoRA | `~2.5 GB` | Upper bound for `6 GB` always-on research core |
+| **Sub-1B Fast** | `HuggingFaceTB/SmolLM2-360M-Instruct` | `0.36B` | Apache-2.0 | BF16 Full / LoRA | `~0.3 GB` | Ultra-fast tiny anchor for weak CPUs (`SmolLM3` has no sub-3B) |
+| **Sub-1B Fast** | `Qwen/Qwen3-0.6B` | `0.6B` (`0.75B` tot.) | Apache-2.0 | BF16 Full / LoRA | `~0.5 GB` | Pure-transformer `36T`-tok baseline with native `<think>` |
+| **Sub-1B Fast** | `Qwen/Qwen3.5-0.8B` | `0.87B` | Apache-2.0 | BF16 Full / LoRA | `0.53 GB` | Hybrid 3:1 Gated DeltaNet + Attention, 256K ctx (Feb 2026) |
+| **1B–2B Sweet Spot** | `Qwen/Qwen3-1.7B` | `1.7B` (`2.03B` tot.) | Apache-2.0 | BF16 LoRA | `~1.2 GB` | Pure-transformer `36T`-tok reasoning baseline |
+| **1B–2B Sweet Spot** | `Qwen/Qwen3.5-2B` | `2.27B` | Apache-2.0 | BF16 LoRA | `1.28 GB` | Hybrid Gated DeltaNet + Attention sweet spot (Feb 2026) |
+| **1B–2B Sweet Spot** | `google/gemma-4-E2B-it` | `~2.3B` eff. (`5.12B` tot.) | Apache-2.0 | 4-bit QLoRA | `3.35 GB` (`Q4_0`) | Ungated Apache-2.0 PLE + 4:1 sliding/global attn, 128K ctx |
+| **3B–4B Upper Bound** | `HuggingFaceTB/SmolLM3-3B` | `3.08B` | Apache-2.0 | 4-bit QLoRA / BF16 LoRA | `1.92 GB` | Open `11.2T`-tok recipe, GQA + NoPE, dual `/think` & `/no_think` |
+| **3B–4B Upper Bound** | `ibm-granite/granite-4.2-3b` | `3.66B` | Apache-2.0 | 4-bit QLoRA | `2.24 GB` | Enterprise-grade Apache-2.0 128K dense model (Aug 2026) |
+| **3B–4B Upper Bound** | `microsoft/Phi-4-mini-instruct` | `3.84B` | MIT | 4-bit QLoRA | `~2.4 GB` | Strong MIT-licensed pure-text reasoning/math baseline |
+| **3B–4B Upper Bound** | `Qwen/Qwen3-4B-Instruct-2507` | `4.02B` | Apache-2.0 | 4-bit QLoRA | `~2.5 GB` | Pure-transformer 4B baseline (Aug 2025 instruct refresh) |
+| **3B–4B Upper Bound** | `Qwen/Qwen3.5-4B` | `4.66B` | Apache-2.0 | 4-bit QLoRA | `2.74 GB` | Hybrid Gated DeltaNet upper bound for `< 6 GB` core (Feb 2026) |
+
+**Selection & Exclusion Notes:**
+- **100% Permissive & Ungated:** Every candidate above is **Apache-2.0** or **MIT** with `gated=False` on Hugging Face. `Qwen/Qwen2.5-3B-Instruct` (`Qwen Research` license) and `google/gemma-3-1b-it` (custom gated `gemma` license) were removed, and older 2024 `Qwen2.5-0.5B/1.5B` and `SmolLM2-1.7B` were replaced by `Qwen3.5` and `SmolLM3-3B`.
+- **Footprint & Licensing Exclusions:** `google/gemma-4-E4B-it` (`8.00B` total / `5.15 GB` Q4_0 GGUF) is excluded because co-residence with `EmbeddingGemma 2` + KV cache exceeds the `< 6 GB` target. `Qwen3.6` / `Qwen3.8` / `Qwen4` currently only ship `27B+` checkpoints. `LiquidAI/LFM2.5` (`lfm1.0` custom license) and `meta-llama/Llama-3.2` (gated `llama3.2` license) are excluded on licensing/gating grounds.
 
 ### 2.2 Step 1.1 — Unified HF / PEFT Adapter (`src/pyrenoia/hf/`) & Lean Harness (`src/pyrenoia/harness/`)
 - Add `peft` (and optional `bitsandbytes` / `accelerate`) to `pyproject.toml`.
 - Build `HFModelAdapter` implementing the exact generation/chat interface expected by `eval_real_research.py`, `eval_dsl.py`, `eval_gate2.py`, `eval_ood.py`, and `pyrenoia chat`.
+- Support both pure-text `AutoModelForCausalLM` checkpoints (`Qwen3`, `SmolLM3`, `Granite 4.2`, `Phi-4-mini`) and multimodal-native `ForConditionalGeneration` backbones (`Qwen3.5-*`, `gemma-4-E2B-it`) in text-only mode (freezing vision/audio towers; all natively supported in `transformers 5.24.0`).
 - Build the lean `src/pyrenoia/harness/` loop (tool dispatcher, pluggable source registry for local hybrid RAG + optional read-only web/API connectors, and configurable `<|notes|>` context-compaction trigger).
 - **Protocol Mapping (Zero Vocab Surgery First):** Render `<|think|>`, `<|call|>`, `<|result|>`, `<|notes|>`, and `<|cite|>doc_id<|/cite|>` as **plain-text markers inside each model's native chat template** (`tokenizer.apply_chat_template`) rather than resizing embeddings. This preserves pretrained embedding geometry and works identically across all model families with LoRA.
 
@@ -66,7 +72,7 @@ Before committing to full multi-stage post-training, wire up the lean harness + 
 
 ### 2.4 Step 1.3 — Standardized Fast LoRA Bake-Off (`~1–2h` / model)
 - Select the top 3–4 candidates across size tiers (e.g., best sub-1B, best `1.5B–1.7B`, and best `3B–4B`).
-- Train each with standardized LoRA (`r=32, alpha=64`, target `q/k/v/o/gate/up/down`, `ctx=4096`, `bf16` or 4-bit QLoRA for `3B+`, cosine LR `2e-4`, `1–2` epochs) on our calibrated `v3` SFT dataset (`data/phase5_en_rag_v3_calibrated/sft/`).
+- Train each with standardized LoRA (`r=32, alpha=64`, `target_modules="all-linear"` restricted to the text backbone—excluding vision/audio encoders—so hybrid/linear-attention models like `Qwen3.5` Gated DeltaNet adapt all linear projections alongside `q/k/v/o/gate/up/down`, `ctx=4096`, `bf16` or 4-bit QLoRA for `3B+` / `E2B`, cosine LR `2e-4`, `1–2` epochs) on our calibrated `v3` SFT dataset (`data/phase5_en_rag_v3_calibrated/sft/`).
 - Compare accuracy vs. footprint (`tok/s`, RAM/VRAM) across all suites to lock the **winning always-on base model(s)** for Stages 2–4.
 
 ---

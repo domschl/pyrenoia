@@ -17,7 +17,7 @@
 
 ## Active Roadmap
 - **[Plan 001 — Open-Weights Cognitive Core (`plan/001_finetune_plan.md`)](plan/001_finetune_plan.md):**
-  - **Stage 1 (Next):** Unified Hugging Face / PEFT adapter + systematic zero-shot & standardized LoRA bake-off across compact open bases (`Qwen2.5-0.5B/1.5B/3B`, `Qwen3-0.6B/1.7B/4B`, `Gemma-3-1B`, `SmolLM2-1.7B`, `Phi-4-mini`).
+  - **Stage 1 (Next):** Unified Hugging Face / PEFT adapter + systematic zero-shot & standardized LoRA bake-off across compact open bases (`Qwen3.5-0.8B/2B/4B`, `Qwen3-0.6B/1.7B/4B-2507`, `Gemma-4-E2B`, `SmolLM3-3B`, `Granite-4.2-3B`, `Phi-4-mini`, `SmolLM2-360M`).
   - **Stage 2:** Calibrated multi-turn SFT fixing `let`-binding DSL, abstention boundaries, and direct conceptual chat.
   - **Stage 3:** On-policy verifiable GRPO / RLVR over live retrieval, math, and abstention traps.
   - **Stage 4:** Merged local deployment (`GGUF` / BF16) in `pyrenoia chat` clearing the `v1.0.0` release gate.

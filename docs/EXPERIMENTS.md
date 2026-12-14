@@ -627,6 +627,37 @@ To test whether `4 + [4×3] + 4` (`60%` of FLOPs inside the shared loop) over-in
 
 - **Decision for Plan 003:** Both `MTP(2)` and `EmbeddingGemma 2` latent alignment improved validation BPB (`0.9089 → 0.9081`), boosted grammar (`+6.3pp` to **`93.8%`**), slashed repetition (`T=0.7`: `46% → 13%`), cooled `actRMS` (`20.0 → 15.3`), and reached `0.810` held-out semantic alignment at only `12.8%` speed cost → **lock Option D (`201.37M`, `4+[4×2]+8`, `d=1024`) + `MTP(2)` + `EmbeddingGemma 2` latent alignment** for Plan 003 Stage 3.2.
 
+### 5.14 Plan 003 Full `201M` v3 Training (`Stage 3.2`) & Benchmark Audit (`Stage 3.3`)
+
+Trained `pyrenoia-201m-4-4x2-8-d1024-gru-4k-v3` (`205.83M` total / `189.05M` non-emb w/ `MTP(2)` + `EmbeddingGemma 2` `256d` latent alignment, `ctx=4096`, `mb=2, ga=16`, Muon `0.015` / AdamW `6.0e-4`, `wd=0.05`) across the 3-stage curriculum (`13.5B` cumulative tokens):
+
+| Stage | Tokens | Config | `mean_bpb` (5-dom) | `edu / wiki / math / code / cosmo` | `grammar` | `wRMS` | `actRMS` | `align_cos` |
+| --- | :---: | --- | :---: | :---: | :---: | :---: | :---: | :---: |
+| **3.A1 Foundation** | `4.00B` | [`train_201m_en_v3_stage3A1_foundation.yaml`](../configs/train_201m_en_v3_stage3A1_foundation.yaml) (`6.25%` SFT) | `0.9079` | `1.075 / 1.092 / 0.980 / 0.691 / 0.701` | `93.8%` | `0.099` | `16.3` | `0.835` |
+| **3.A2 Integration** | `+7.50B` (`11.5B`) | [`train_201m_en_v3_stage3A2_integrate.yaml`](../configs/train_201m_en_v3_stage3A2_integrate.yaml) (`12.5%` SFT) | `0.8981` (best `0.8962`) | `1.068 / 1.083 / 0.972 / 0.675 / 0.692` | `90.6%` | `0.132` | `16.6` | `0.843` |
+| **3.B Cooldown** | `+2.00B` (`13.5B`) | [`train_201m_en_v3_stage3B_decay.yaml`](../configs/train_201m_en_v3_stage3B_decay.yaml) (`31.25%` SFT, `0%` cosmo) | **`0.8135`** | **`0.965 / 0.953 / 0.846 / 0.587 / 0.716`** | **`96.9%–100%`** | **`0.123`** | **`3.53`** | **`0.876`** |
+
+| Benchmark Suite | Metric | `65M Stage B` (`v2`, `9.5B`) | `65M Stage 2.5` (`v3_sem`, `9.5B`) | **`201M Stage 3.B` (`v3`, `13.5B`)** | Stage 3.3 Gate |
+| --- | --- | :---: | :---: | :---: | :---: |
+| **Live Wiki (`209k` KB)** | Tool Syntax / Query Cleanliness | `100.0%` / `100.0%` | `100.0%` / `97.1%` | **`100.0%` (`63/63`) / `97.1%` (`33/34`)** | `≥ 98%` / `≥ 95%` |
+| **Live Wiki (`209k` KB)** | Live Wikipedia `R@3` Hit | `95.0%` (`19/20`) | `90.0%` (`18/20`) | **`95.0%` (`19/20`)** | `≥ 85.0%` |
+| **Live Wiki (`209k` KB)** | Wiki 1-Hop Grounded Acc | **`58.3%` (`7/12`)** | `41.7%` (`5/12`) | **`58.3%` (`7/12`)** | `≥ 70.0%` |
+| **Live Wiki (`209k` KB)** | Wiki Multi-Hop + `calc` Acc | `0.0%` (`0/8`) | **`75.0%` (`6/8`)** | **`62.5%` (`5/8`)** | `≥ 50.0%` |
+| **Live Wiki (`209k` KB)** | Valid Citation Rate (Halluc) | `80.0%` (`0h`) | `95.0%` (`1h`) | **`100.0%` (`0h`)** | `≥ 90%` (`≤ 1h`) |
+| **Live Wiki (`209k` KB)** | Word Math (`calc`) Acc | `37.5%` (`3/8`) | `25.0%` (`2/8`) | **`62.5%` (`5/8`)** | `≥ 75.0%` |
+| **Live Wiki (`209k` KB)** | Anti-Fantasy Abstention | **`100.0%` (`8/8`)** | `25.0%` (`2/8`) | `25.0%` (`2/8`) | `≥ 75.0%` |
+| **Live Wiki (`209k` KB)** | Direct Conceptual Chat | **`75.0%` (`3/4`)** | `0.0%` (`0/4`) | `0.0%` (`0/4`) | `≥ 75.0%` |
+| **Locked `pyrenoia-DSL`** | Overall (`Bind / Logic / Pipe / Sym`) | **`100.0%`** (`100/100/100/100`) | `75.0%` (`0/100/100/100`) | `75.0%` (`0/100/100/100`) | `≥ 98.0%` |
+| **Locked Gate 2** | `Syntax / Calc / Retr / Cite / Abst` | `100/100/50.0/96.7(2h)/100` | `100/98/60.0/65.6(17h)/100` | **`100/94/62.2/97.8(0h)/100`** | `≥ 98%` all |
+| **Locked OOD** | `SQuAD EM / Cite / Abst / GSM8K` | **`60.0%`** / `70.0%(0h)` / **`38.0%`** / `16.0%` | `40.0%` / **`94.0%`** / `2.0%` / `12.0%` | `48.0%` / `88.0%(1h)` / `8.0%` / **`18.0%`** (`100%` syn) | — |
+
+- **Stage 3.3 Audit Diagnosis:**
+  1. **Clear Wins:** `201M v3` achieved **`100.0%` valid tool syntax across all 842 calls** (`63+240+395+144`), **`100.0%` valid Wiki citations (`0` hallucinations)**, **`95.0%` `R@3`**, **`62.5%` Wiki multihop+`calc`**, **`62.5%` word math** (`+25pp` over `65M v2`, `+37.5pp` over `65M Stage 2.5`), **`62.2%` Gate 2 retrieval (`0` hallucinations)**, and **`18.0%` OOD GSM8K**, while `wRMS` (`0.123`), `actRMS` (`3.53`), and `align_cos` (`0.876`) remained textbook clean.
+  2. **Three Remaining Failure Modes:**
+     - **Compulsive `calc()` & Over-Compliance (`Abstention 25.0%`, `SQuAD Unans 8.0%`, `DSL bindings 0.0%`):** On unanswerable Wiki traps (`a_eiffel_purple`, `a_newton_nobel`, `a_mars_subway`) and even 1-hop facts (`w1_einstein`, `w1_apollo11`), the model forces an answer with fabricated `calc()` expressions instead of abstaining; and scalar `calc()` outvoted `let`-binding `dsl()` syntax on multi-step word problems.
+     - **Direct Chat Routing & Free-Prose Conceptual Grounding (`Direct Chat 0/4`):** `c_hashtable`, `c_recursion`, and `c_binary_search` routed into `search()`; and when `c_stack_queue` routed directly (`calls=[]`), `201M` still conflated stacks/queues with threads/processes, showing that `201M` weights + `20%` raw Wikipedia still lack crisp conceptual/relational world models without retrieval.
+     - **1-Hop Fact Extraction Slips (`58.3%`):** Occasional dropped numbers/entities (`w1_everest` missing `8,848`, `w1_penicillin` missing Fleming/1928, `w1_turing` confabulating `St. Michael's`).
+
 ### Remaining Optional Phase 4A Ablations
 - Cognitive Core Purity A/B (`25m` pretrained with `0%` web/encyclopedic `edu-en` vs. `45% edu-en`).
 - GQA KV-Bank scaling check on `45m` / `32m-looped16-gru`.

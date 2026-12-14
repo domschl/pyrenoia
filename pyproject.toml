@@ -5,14 +5,14 @@ build-backend = "hatchling.build"
 [project]
 name = "pyrenoia"
 version = "0.1.0"
-description = "Pyrenoia (Greek pyren 'kernel' + dianoia 'reasoning') — a compact, tokenizer-free multilingual reasoning kernel LLM built from scratch in clean PyTorch."
+description = "Pyrenoia (Greek pyren 'kernel' + dianoia 'reasoning') — a compact cognitive core fine-tuned from open-weights LLMs for symbolic DSL offloading, grounded local RAG, and verifiable reasoning."
 readme = "README.md"
 license = { file = "LICENSE" }
 requires-python = ">=3.13"
 authors = [
     { name = "domschl" },
 ]
-keywords = ["llm", "pytorch", "h-net", "byte-level", "multilingual", "reasoning", "rag", "cognitive-core"]
+keywords = ["llm", "pytorch", "fine-tuning", "lora", "rlvr", "reasoning", "rag", "cognitive-core"]
 classifiers = [
     "Development Status :: 4 - Beta",
     "Intended Audience :: Science/Research",

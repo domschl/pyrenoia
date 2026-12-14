@@ -6,60 +6,60 @@
 
 > **`pyrenoia`** *(Greek **πυρήν** [pyren] "stone, pit, kernel" + **διάνοια** [dianoia] "discursive reasoning" — literally **"reasoning kernel"**)*
 >
-> A compact, tokenizer-free, open-data **multilingual reasoning kernel** LLM built and trained from scratch in clean PyTorch on a single consumer GPU (RTX 4070 Ti, 12 GB VRAM). *(Formerly developed as `coregrad` through Phases 0–5.3.)*
+> A compact, verifiable **cognitive core** fine-tuned from open-weights LLMs (`0.5B–4B`) on a single consumer GPU (`1×` RTX 4070 Ti, `12 GB` VRAM) for symbolic offloading, grounded local RAG, and calibrated abstention.
 
-`pyrenoia` combines the minimal, readable engineering ethos of `micrograd` / `nanoGPT` with the cognitive-core thesis: dedicate a tiny **74.7M-parameter** model (`99.7%` active non-embedding compute) to **multi-script language, reasoning, `pyrenoia-DSL` symbolic/logic offloading, and grounded tool orchestration** across **9 languages / 6 disjoint scripts** (`EN, DE, FR, LA, GRC, AR, SA, BO, ZH`), while outsourcing **world and personal knowledge** to external local retrieval (hybrid `google/embeddinggemma-2` + script-aware SQLite FTS5 BM25).
+`pyrenoia` adapts compact, pretrained open-weights models—already endowed with broad language fluency and everyday world knowledge—into disciplined, locally runnable reasoning kernels. Instead of memorizing facts in weights, `pyrenoia` specializes the core around four pillars:
 
-## Flagship `pyrenoia-75m-byte v1.0` Snapshot (`9.82 GB` UTF-8, `100%` Open Data)
-- **Architecture:** Raw UTF-8 (`V=288`: 256 bytes + 32 protocol slots) → residual-init causal `Conv1d(k=4)` → `2×` local `FlexAttention` encoder (`W=256`) → **Entropy-Adaptive H-Net Cosine Router** (`target_bits=5.8`) → **`4×3` Shared Outer-GRU Global Core** (`d=896, 14Q/7KV`, 16 effective layers) → parallel $O(\log M)$ EMA + STE upsampler → `2×` local decoder → tied `288`-way head (`L=8,192 B` native).
-- **12-Domain Multi-Script BPB (`L=8,192 B`):** **`1.0170`** mean (`bo 0.494`, `code 0.546`, `sa 0.673`, `cosmo 0.762`, `grc 0.812`, `finemath 0.927`, `ar 1.027`, `fr 1.114`, `en 1.172`, `de 1.344`, `la 1.457`, `zh 1.876`) with zero forgetting across all 9 languages / 6 scripts.
-- **Locked Benchmarks:** **Perfect `100.0%` Gate 2** across all 5 metrics (`372/372` tool syntax, `100/100` calc, `90/90` grounded retrieval, `100%` cite with `0` hallucinations, `30/30` abstention), **`95.6%` (`153/160`) `pyrenoia-DSL`** (`100%` bindings/pipelines/SymPy, `82.5%` unseen-vocab `prove()` logic), **`100%` OOD chat**, **`32.0%` SQuAD v2 span EM**, **`48.0%` (`1h`) SQuAD v2 target citation**, **`42.0%` SQuAD v2 abstention**, **`10.0%` GSM8K (`100%` syntax)**, and **`7/7` (`100%`)** live casual arithmetic/DSL/multilingual/RAG tool routing.
+1. **Symbolic & Formal Offloading (`pyrenoia-DSL`):** Offload arithmetic, unit/rate equations, `let`-bindings, `|>` pipelines, SymPy algebra/calculus, and deterministic `prove(...)` deduction to a verified sandbox (`src/pyrenoia/tools/dsl.py`).
+2. **Grounded Local RAG:** Hybrid `google/embeddinggemma-2` (`256d` MRL) + script-aware SQLite FTS5 BM25 retrieval over local Markdown libraries or `209k` Simple Wikipedia leads, enforcing strict `<|cite|>doc_id<|/cite|>` attribution (`0` hallucinated citations) and calibrated abstention when evidence is missing.
+3. **Verifier-Gated SFT + On-Policy RLVR (GRPO):** Rapid LoRA / QLoRA / full-FT adaptation and verifiable reward optimization (process tool-routing + exact outcome + symmetric abstention) on a single `12 GB` GPU in hours rather than weeks.
+4. **Locked Audit Harness:** Reproducible end-to-end verification across live Wikipedia research (`eval_real_research.py`), unseen-vocabulary `pyrenoia-DSL` (`eval_dsl.py`), Gate 2 retrieval/calc/abstention (`eval_gate2.py`), and OOD SQuAD v2 + GSM8K (`eval_ood.py`).
 
-## Documentation & Study Template
-- **[Architecture Blueprint & Custom-Language Guide](docs/ARCHITECTURE.md):** Publication-grade SVG diagram of `PyrenoiaByteLM`, layer-by-layer links to code/study-guide/ablations, reproducible Stage 0→2 recipe, and step-by-step *"Bring Your Own Languages"* guide.
-- **[Study Guide](docs/STUDY_GUIDE.md):** Chapter-by-chapter technical walkthrough (Chapters 1–10) mapped directly to `src/pyrenoia/`.
-- **[Research Experiments](docs/EXPERIMENTS.md):** Full empirical monograph covering Latent Memory Bridge & GQA KV-Bank (§1), 6-model Dense vs. Looped Pareto Ladder (§2.1–2.2), Outer-GRU & Muon OU Scaling Law (§2.3), `pyrenoia-DSL` (§3), Interleaved WSD (§4), and `pyrenoia-Byte` H-Net + Multilingual Scaling Law + `75M` Flagship (§5.1–5.6).
-- **[`pyrenoia-DSL` Language Reference](docs/DSL_REFERENCE.md):** Complete syntax, `let` bindings, `|>` pipelines, bounded recursion, SymPy symbolic bridge, `prove(...)` logic engine, and sandbox limits.
-- **[Local Research & Private Adaptation Guide](docs/LOCAL_RESEARCH_GUIDE.md):** Index and query multilingual Markdown libraries with Rich TUI (`EmbeddingGemma 2` + script-aware BM25) or run zero-forgetting continual adaptation (`add-corpus → train-corpus → eval-corpus → chat`).
-- **[Datasets & Licenses](docs/DATASETS.md):** Exact Hugging Face repos, pinned revisions, licenses, mixture weights, and token/dedup counts (100% open data).
-- **[Prior Research & References](docs/REFERENCES.md):** Full bibliography linking papers directly to code modules.
-- **[Active Plan 002 (English-Only v2)](plan/002_plan.md) & [Plan 001 Archive](plan/001_plan.md):** Plan 002 (architecture search, enriched combined reasoning + RLVR, and Wikipedia open-KB release gate) and archived Phases 0–5.4.
+## Active Roadmap
+- **[Plan 001 — Open-Weights Cognitive Core (`plan/001_finetune_plan.md`)](plan/001_finetune_plan.md):**
+  - **Stage 1 (Next):** Unified Hugging Face / PEFT adapter + systematic zero-shot & standardized LoRA bake-off across compact open bases (`Qwen2.5-0.5B/1.5B/3B`, `Qwen3-0.6B/1.7B/4B`, `Gemma-3-1B`, `SmolLM2-1.7B`, `Phi-4-mini`).
+  - **Stage 2:** Calibrated multi-turn SFT fixing `let`-binding DSL, abstention boundaries, and direct conceptual chat.
+  - **Stage 3:** On-policy verifiable GRPO / RLVR over live retrieval, math, and abstention traps.
+  - **Stage 4:** Merged local deployment (`GGUF` / BF16) in `pyrenoia chat` clearing the `v1.0.0` release gate.
 
-## Quickstart (`pyrenoia` CLI & Training Workflow)
+## Quickstart
 
 ```bash
-# 1. Provision environment (Python 3.13/3.14 + PyTorch CUDA 13.4 + Rich TUI)
+# 1. Provision environment (Python 3.13/3.14 + PyTorch CUDA + Rich TUI)
 uv sync --extra dev --extra retrieval
 
 # 2. Configure local dataset cache (gitignored)
 cp configs/sources.example.yaml configs/sources.local.yaml
 # Edit configs/sources.local.yaml or export PYRENOIA_HF_CACHE=/path/to/hf-cache
 
-# 3. Verify repo hygiene and unit tests
+# 3. Verify repo hygiene, lint, and unit tests
 uv run python scripts/check_hygiene.py
+uv run ruff check src scripts tests
 uv run pytest
 
-# 4. Launch the interactive Rich TUI research client on the built-in 9-language demo!
-uv run pyrenoia chat --demo
-
-# 5. Or index & query your own multilingual Markdown library (HTML styling stripped automatically)
+# 4. Index & query your own Markdown library with the Rich TUI research client
 uv run pyrenoia index ./my_markdown_docs --use-embeddinggemma2
 uv run pyrenoia chat --index data/index/my_markdown_docs
 
-# 6. Optional: continually adapt pyrenoia-75m-byte to a private Markdown library (strictly local)
-uv run pyrenoia add-corpus ./my_markdown_books --name my_books
-uv run pyrenoia train-corpus --name my_books --total-bytes 600000000
-uv run pyrenoia eval-corpus --name my_books --checkpoint runs/coregrad_75m_byte_my_books_adapt/latest.pt
-
-# 7. Launch live training monitor (byte-mode KPIs, 0-shot overlays, experiment groups)
-uv run python scripts/monitor.py --port 8765
+# 5. Run the locked evaluation suite on a checkpoint
+TRITON_DEFAULT_FP_FUSION=1 uv run python scripts/eval_real_research.py --checkpoint <path>
+TRITON_DEFAULT_FP_FUSION=1 uv run python scripts/eval_dsl.py --checkpoint <path>
+TRITON_DEFAULT_FP_FUSION=1 uv run python scripts/eval_gate2.py --checkpoint <path>
+TRITON_DEFAULT_FP_FUSION=1 uv run python scripts/eval_ood.py --checkpoint <path>
 ```
 
-*(See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) §3–§4 for full Stage 1–2 pretraining commands and custom base-language sets. Historical Phases 1–5.2 English `16k` BPE scripts remain fully supported as the documented baseline.)*
+## Documentation
+- **[`pyrenoia-DSL` Language Reference](docs/DSL_REFERENCE.md):** Complete syntax, `let` bindings, `|>` pipelines, bounded recursion, SymPy symbolic bridge, `prove(...)` logic engine, and sandbox limits.
+- **[Local Research Guide](docs/LOCAL_RESEARCH_GUIDE.md):** Indexing and querying local Markdown libraries with hybrid `EmbeddingGemma 2` + BM25.
+- **[Datasets & Licenses](docs/DATASETS.md):** Open-licensed dataset manifests and verification rules.
+- **[Prior Research & References](docs/REFERENCES.md):** Bibliography linking papers directly to code modules.
+
+## Project History (From-Scratch Research Archive)
+Earlier phases of `pyrenoia` (originally developed as `coregrad`) explored training compact `33M–201M` `Outer-GRU` and UTF-8 byte-level `H-Net` models **100% from scratch** on `1×` RTX 4070 Ti (`12 GB` VRAM). While that track proved the `pyrenoia-DSL` (`100%`), hybrid `R@3` (`95%`), and zero-hallucination citation stack (`100%`), it hit the open-domain world-model ceiling (`13.5B` tokens vs. `2T–36T` tokens in modern pretrained bases), motivating our pivot to open-weights fine-tuning. See the **[From-Scratch Archive (`001–003`)](plan/archive_from_scratch/README.md)** and **[Research Experiments Monograph](docs/EXPERIMENTS.md)** for the complete historical record.
 
 ## Authors & AI Collaboration
 - **Project Concept & Direction:** `domschl`
 - **Architecture, Implementation & Planning:** Antigravity (Gemini, Google DeepMind) in collaboration with `domschl`
 
 ## License
-`pyrenoia` source code, configs, documentation, and trained open-data artifacts are released under the **[MIT License](LICENSE)**. Upstream public training datasets retain their original open licenses as documented in [docs/DATASETS.md](docs/DATASETS.md).
+`pyrenoia` source code, configs, documentation, and trained open-data artifacts are released under the **[MIT License](LICENSE)**. Upstream public datasets and base model weights retain their respective open licenses.

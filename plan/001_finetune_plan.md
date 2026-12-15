@@ -161,8 +161,30 @@ Merge the winning LoRA adapter back into base weights and export `GGUF` (`Q4_K_M
 | **Live Wiki (`209k` KB)** | Word Math (`calc`) Accuracy | **`≥ 85.0%`** |
 | **Live Wiki (`209k` KB)** | Anti-Fantasy Abstention | **`≥ 90.0%`** |
 | **Live Wiki (`209k` KB)** | Direct Conceptual Chat | **`≥ 90.0%`** |
-| **Harness Compaction** | `<|notes|>` Citation Retention (`0` hallucinated) | **`≥ 95.0%`** |
+| **Harness Compaction** | `<\|notes\|>` Citation Retention (`0` hallucinated) | **`≥ 95.0%`** |
 | **Locked OOD** | `GSM8K` EM / `SQuAD v2` EM & Abstain | **`≥ 60.0%`** / **`≥ 70.0%`** |
+
+### 5.1 Stage 4 Export & Release Verification (`pyrenoia-qwen3-4b-v1.0.0`, `580` Locked Tasks)
+- **QLoRA Merge Finding (`scripts/export_stage4_gguf.py`):** Merging a 4-bit NF4 QLoRA adapter naively into BF16 (`W_bf16 + B@A`) re-introduces the uncompensated `W_bf16 - dequant_NF4(W_0)` quantization residual, collapsing stratified `pyrenoia-DSL` from `100% → 65.6%` (`bindings: 0/7`, `Q4_K_M: 39.4%`). Switching to exact **`dequant_NF4(W_0) + B@A`** merging recovered **`100.0%` (`160/160`)** in `Q6_K` and `32/32` (`100%`) in `Q8_0` while lifting `Q4_K_M` to `73.1%` (`97.5%` syntax).
+- **Local Runtime (`src/pyrenoia/hf/llama_server.py`):** `LlamaServerAdapter` runs transparently inside `load_any_model`, `run_harness_rollout`, and `pyrenoia chat` against either a managed local `.gguf` file or an always-on `llama-server` HTTP URL (`http://127.0.0.1:8080`), automatically restoring protocol stop tags (`<|/call|>`, `<|/notes|>`).
+- **Co-Resident Footprint & `580`-Task Audit (`runs/eval/stage4_release_report.json`, `ctx=4096`, `EmbeddingGemma 2` + `209k` Wiki FTS5 co-resident on `1×` RTX 4070 Ti):**
+
+| Metric | Stage 2.6 NF4+LoRA | **`Q6_K` GGUF (Default)** | **`Q4_K_M` GGUF (Fast)** | `v1.0.0` Target |
+| :--- | :---: | :---: | :---: | :---: |
+| **GGUF Disk / Co-Res VRAM** | `~7.8 GiB` (HF) | **`3.08 GiB` / `4.70 GiB`** | **`2.33 GiB` / `4.05 GiB`** | `< 6.0 GiB` |
+| **Decode / Prefill (`tok/s`)** | `~27 tok/s` (HF) | **`115.0` / `1,805.8`** | **`142.1` / `2,019.6`** | Always-On |
+| **All-Suite Tool Syntax** | **`100.0%`** | **`100.0%`** | `97.5–100%` | `≥ 99.0%` |
+| **Hallucinated Cites (`580` tasks)** | **`0`** | **`0`** | **`0`** | `0` |
+| **Full `pyrenoia-DSL` (`160`)** | **`100.0%`** (`160/160`) | **`100.0%`** (`160/160`) | `73.1%` (`117/160`) | `≥ 98.0%` |
+| **Full Gate 2 (`220`) `Syn/Calc/Ret/Cite/Abst`** | `100/94/100/100/100%` | **`100/99/100/100/100%`** | `100/99/98.9/98.9/100%` | `≥ 98.0%` all |
+| **OOD `SQuAD v2` (`50` ans / `50` unans)** | **`88.0%` / `78.0%`** | **`86.0%` / `70.0%`** | `88.0%` / `56.0%` | `≥ 70% / ≥ 70%` |
+| **OOD `GSM8K` (`50`) EM / Syntax** | **`70.0%`** / `100%` | **`62.0%`** / **`100%`** | **`74.0%`** / `98.4%` | `≥ 60.0%` |
+| **OOD Chat (`4`) / Wiki Chat (`4`)** | **`100%` / `100%`** | **`100%` / `100%`** | **`100%` / `100%`** | `≥ 90.0%` |
+| **Live Wiki (`40`) 1-Hop / 2-Hop+`calc`** | `75.0%` / `87.5%` | `58.3%` / **`100.0%`** | `50.0%` / **`100.0%`** | `≥ 85% / ≥ 75%` |
+| **Live Wiki (`40`) Word Math / Abstain** | **`100%` / `100%`** | **`100%` / `100%`** | **`100%` / `100%`** | `≥ 85% / ≥ 90%` |
+| **Compaction (`6`) `<\|notes\|>` Ans / Cite** | **`100%` / `100%`** (`0` hal) | **`100%` / `100%`** (`0` hal) | **`100%` / `100%`** (`0` hal) | `≥ 95.0%` |
+
+*(Also exported `Q8_0` at `3.99 GiB` / `5.71 GiB` co-resident VRAM / `93.6 tok/s`, `32/32 = 100%` stratified DSL.)*
 
 ---
 
@@ -175,4 +197,4 @@ Merge the winning LoRA adapter back into base weights and export `GGUF` (`Q4_K_M
 | **Stage 1.3** | **Standardized LoRA Bake-Off:** Fine-tuned `7` candidates across all families (`runs/eval/stage1_3_bakeoff_summary.json`); locked **`Qwen/Qwen3-4B-Instruct-2507`** as the winning base model. | **DONE** |
 | **Stage 2** | **Calibrated Multi-Turn & Compaction SFT (`Qwen/Qwen3-4B-Instruct-2507`):** Trained Stage 2 (`1,500` steps) and **Stage 2.6 leak-free SFT** (`1,050` steps, `16,500` examples with neutral randomized `doc_id`s + `1,500` `smol-smoltalk` direct chat); achieved **`100%` tool syntax**, **`0` hallucinated cites**, **`100%` `pyrenoia-DSL` (`160/160`)**, **`88%` SQuAD EM + `78%` SQuAD Unans**, **`70%` GSM8K**, **`100%` Chat & Compaction**, **`87.5%` Wiki 2-hop+`calc`**, and **`100%` Wiki Abstain/Word Math** (`runs/eval/stage2_6_qwen3_4b_sft_report.json`). | **DONE** |
 | **Stage 3** | **On-Policy GRPO / RLVR Diagnostics (Stages 3a–3d):** Proved dual-adapter KL-regularized GRPO + interleaved SFT replay (`src/pyrenoia/hf/grpo.py`) and diagnosed the `doc_id` prefix shortcut (`sqa_`/`squ_`) that caused bimodal abstention collapse; superseded by the leak-free **Stage 2.6** checkpoint for Stage 4 release. | **DONE** |
-| **Stage 4** | **Merge, Quantize (`GGUF`), & `v1.0.0` Gate:** Merge `runs/stage2_6_qwen3_4b_sft` into BF16, export `Q4_K_M`/`Q8_0` GGUFs, verify `< 6 GB` always-on footprint, and ship `pyrenoia chat`. | **NEXT** |
+| **Stage 4** | **Merge (`dequant-nf4`), Quantize (`GGUF`), & Local Deployment:** Merged `runs/stage2_6_qwen3_4b_sft` into BF16, exported `Q8_0`/`Q6_K`/`Q4_K_M` GGUFs, wired `LlamaServerAdapter` into `pyrenoia chat` & all eval suites, and verified `Q6_K` (`4.70 GiB` co-resident VRAM, `115 tok/s`, `100%` syntax & DSL, `99–100%` Gate 2, `0` hallucinations across 580 tasks; `runs/eval/stage4_release_report.json`). | **DONE** |

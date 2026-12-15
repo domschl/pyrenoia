@@ -42,6 +42,10 @@ Epoch 2 starts from permissively licensed (`Apache-2.0` / `MIT`, ungated) compac
 6. **Stage 2.6 (Leak-Free SFT Breakthrough — Release Candidate):**
    - Replaced leaky prefixes with neutral randomized `doc_id`s, varied abstention phrasings, and added `1,500` `HuggingFaceTB/smol-smoltalk` direct chat examples (`16,500` total, `1,050` steps from base `Qwen/Qwen3-4B-Instruct-2507`, `7.82 GB` VRAM).
    - Cleared **12/14 `v1.0.0` gates simultaneously in SFT alone** with **`0` hallucinated citations across all 580 locked tasks**: **`100.0%` tool syntax**, **`100.0%` `pyrenoia-DSL` (`160/160`)**, **`88.0%` OOD SQuAD EM + `78.0%` OOD SQuAD Unans**, **`70.0%` OOD GSM8K**, **`100.0%` OOD & Wiki Chat**, **`100%/100%` `<|notes|>` Compaction**, **`87.5%` Wiki Multi-Hop+`calc`**, and **`100%` Gate 2 `syn/ret/cite/abstain`** (`94%` calc, `75%` Wiki 1-hop).
+7. **Stage 4 (Exact `dequant-nf4` Merge, `GGUF` Export & Always-On `llama-server` Deployment):**
+   - Controlled A/B testing proved that naively merging an NF4 QLoRA adapter into BF16 (`W_bf16 + B@A`) degrades `pyrenoia-DSL` (`100% → 65.6%`), whereas exact **`dequant_NF4(W_0) + B@A`** merging (`scripts/export_stage4_gguf.py`) preserves **`100.0%` (`160/160`)** in `Q6_K` and `Q8_0`.
+   - Wired `LlamaServerAdapter` (`src/pyrenoia/hf/llama_server.py`) into `pyrenoia chat` and all eval suites for seamless managed `.gguf` or always-on `http://...` `llama-server` inference.
+   - Verified **`pyrenoia-qwen3-4b-v1.0.0-q6_k.gguf`** (`3.08 GiB` on disk) at **`4.70 GiB` total co-resident VRAM** with `EmbeddingGemma 2` + `209k` Wiki FTS5 (`115.0 tok/s` decode, **`100.0%` tool syntax**, **`0` hallucinated citations** across 580 tasks, **`100%` DSL**, **`99–100%` Gate 2**, **`86%/70%` SQuAD v2**, **`62%` GSM8K**, **`100%` Compaction / Chat / Wiki 2-hop**), alongside **`Q4_K_M`** (`2.33 GiB`, `4.05 GiB` co-resident VRAM, `142.1 tok/s`, `74%` GSM8K, `0` hallucinations).
 
 ### Epoch 2 Documentation
 - **Active Plan & Tables:** [`plan/001_finetune_plan.md`](../plan/001_finetune_plan.md)

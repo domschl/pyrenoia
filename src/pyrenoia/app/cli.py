@@ -13,7 +13,7 @@ from pyrenoia.app.demo import MULTILINGUAL_DEMO_QUESTIONS, build_multilingual_de
 from pyrenoia.app.tui import ResearchTUI
 from pyrenoia.config import load_local_paths
 from pyrenoia.harness import load_any_model, run_harness_rollout
-from pyrenoia.hf import HFModelAdapter
+from pyrenoia.hf import HFModelAdapter, LlamaServerAdapter
 from pyrenoia.model import PyrenoiaByteLM, PyrenoiaLM
 from pyrenoia.model.memory_bridge import (
     LatentQueryHead,
@@ -28,6 +28,11 @@ from pyrenoia.tools.dsl import safe_dsl
 from pyrenoia.tools.rollout import RolloutTrace
 
 _DEFAULT_CHECKPOINT_CANDIDATES: tuple[str, ...] = (
+    "release_v1_0_0/pyrenoia-qwen3-4b-v1.0.0-q6_k.gguf",
+    "release_v1_0_0/pyrenoia-qwen3-4b-v1.0.0-q8_0.gguf",
+    "release_v1_0_0/pyrenoia-qwen3-4b-v1.0.0-q4_k_m.gguf",
+    "release_v1_0_0/pyrenoia-qwen3-4b-v1.0.0-merged-bf16",
+    "stage2_6_qwen3_4b_sft",
     "pyrenoia_75m_byte_v1_polish/latest.pt",
     "pyrenoia_75m_byte_9lang_stage2_polish/latest.pt",
     "coregrad_75m_byte_9lang_stage2_polish/latest.pt",
@@ -314,7 +319,9 @@ def run_single_query(
 
     try:
         if use_kv_cache and index is not None:
-            if isinstance(model, (PyrenoiaByteLM, HFModelAdapter)) or isinstance(tokenizer, ByteTokenizer):
+            if isinstance(model, (PyrenoiaByteLM, HFModelAdapter, LlamaServerAdapter)) or isinstance(
+                tokenizer, ByteTokenizer
+            ):
                 tui.print_info("[note] --kv-cache is only supported on dense PyrenoiaLM checkpoints; using 4-tool hybrid mode.")
             else:
                 session = _LatentKVSession(
@@ -328,7 +335,7 @@ def run_single_query(
                     print(f"KV Docs  : {', '.join(docs)}")
                 return None
 
-        max_new = 220 if isinstance(model, (PyrenoiaByteLM, HFModelAdapter)) else 160
+        max_new = 220 if isinstance(model, (PyrenoiaByteLM, HFModelAdapter, LlamaServerAdapter)) else 160
         trace = run_harness_rollout(
             model,
             tokenizer,
@@ -347,6 +354,8 @@ def run_single_query(
     finally:
         if index is not None:
             index.close()
+        if hasattr(model, "close"):
+            model.close()
 
 
 def _load_examples(demo_dir: Path | None = None) -> list[dict[str, str]]:
@@ -394,7 +403,9 @@ def run_interactive_chat(
     executor = ToolExecutor(index)
     kv_session: _LatentKVSession | None = None
     if use_kv_cache and index is not None:
-        if isinstance(model, (PyrenoiaByteLM, HFModelAdapter)) or isinstance(tokenizer, ByteTokenizer):
+        if isinstance(model, (PyrenoiaByteLM, HFModelAdapter, LlamaServerAdapter)) or isinstance(
+            tokenizer, ByteTokenizer
+        ):
             tui.print_info("[note] --kv-cache is only supported on dense PyrenoiaLM checkpoints; using 4-tool hybrid mode.")
         else:
             kv_session = _LatentKVSession(
@@ -425,7 +436,7 @@ def run_interactive_chat(
         tui.print_examples(_load_examples(demo_dir))
 
     last_trace: RolloutTrace | None = None
-    max_new = 220 if isinstance(model, (PyrenoiaByteLM, HFModelAdapter)) else 160
+    max_new = 220 if isinstance(model, (PyrenoiaByteLM, HFModelAdapter, LlamaServerAdapter)) else 160
 
     try:
         while True:
@@ -503,3 +514,5 @@ def run_interactive_chat(
     finally:
         if index is not None:
             index.close()
+        if hasattr(model, "close"):
+            model.close()

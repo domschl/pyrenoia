@@ -20,7 +20,7 @@
   - **Stage 1 (Done):** Unified HF/PEFT adapter + 11-model zero-shot sweep + 7-model LoRA bake-off; locked **`Qwen/Qwen3-4B-Instruct-2507`** (`100%` Gate 2 / DSL / Live Wiki, `90%` SQuAD EM, `80%` GSM8K).
   - **Stage 2 / 2.6 (Done):** Leak-free calibrated multi-turn, `<|notes|>` compaction & `smol-smoltalk` SFT on `Qwen/Qwen3-4B-Instruct-2507` (`100%` tool syntax & `0` hallucinated cites across 580 tasks; `100%` `pyrenoia-DSL`, `88%` SQuAD EM + `78%` SQuAD Unans, `70%` GSM8K, `100%` Chat/Compaction/Wiki Abstain, `87.5%` Wiki 2-hop+`calc`).
   - **Stage 3 (Done — Diagnostic):** On-policy verifiable GRPO (`Stages 3a–3d`, dual-adapter KL + interleaved SFT replay) exposed and led to fixing the `doc_id` prefix shortcut (`sqa_`/`squ_`) resolved in Stage 2.6.
-  - **Stage 4 (In Progress):** Merged BF16 + `GGUF` (`Q4_K_M` / `Q8_0`) local deployment in `pyrenoia chat` verifying `< 6 GB` co-resident footprint.
+  - **Stage 4 (Done):** Exact `dequant-nf4` QLoRA merge + `GGUF` (`Q6_K` / `Q4_K_M` / `Q8_0`) export + `LlamaServerAdapter` wired into `pyrenoia chat`; verified **`Q6_K`** at **`4.70 GiB` co-resident VRAM** (`115 tok/s` decode, `100%` tool syntax, `100%` `pyrenoia-DSL`, `99–100%` Gate 2, `86%/70%` SQuAD v2, `62%` GSM8K, `100%` Compaction/Chat, `0` hallucinated cites across 580 tasks) and **`Q4_K_M`** at **`4.05 GiB`** (`142 tok/s`, `74%` GSM8K, `0` hallucinations).
 
 ## Quickstart
 
@@ -38,8 +38,11 @@ uv run ruff check src scripts tests
 uv run pytest
 
 # 4. Index & query your own Markdown library with the Rich TUI research client
+#    (auto-loads local v1.0.0 Q6_K GGUF via llama-server, or pass --checkpoint <file.gguf | http://127.0.0.1:8080 | hf-dir>)
 uv run pyrenoia index ./my_markdown_docs --use-embeddinggemma2
 uv run pyrenoia chat --index data/index/my_markdown_docs
+# Or try the built-in 9-language demo library immediately:
+uv run pyrenoia chat --demo --ask "When was Voyager 1 launched?" --show-sources
 
 # 5. Run the locked evaluation suite on a checkpoint
 TRITON_DEFAULT_FP_FUSION=1 uv run python scripts/eval_real_research.py --checkpoint <path>

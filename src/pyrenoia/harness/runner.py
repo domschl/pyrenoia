@@ -10,6 +10,7 @@ import torch
 from pyrenoia.harness.compaction import compact_messages_with_agent, estimate_message_tokens
 from pyrenoia.harness.sources import LocalRetrieverSource, SourceRegistry
 from pyrenoia.hf.adapter import HFModelAdapter, load_hf_model_and_adapter
+from pyrenoia.hf.llama_server import LlamaServerAdapter, is_gguf_or_server_target
 from pyrenoia.model import PyrenoiaByteLM, PyrenoiaLM, load_checkpoint_model_and_tokenizer
 from pyrenoia.tools import (
     DEFAULT_SYSTEM_PROMPT,
@@ -44,7 +45,7 @@ def load_any_model(
     load_in_4bit: bool = False,
     max_seq_len: int = 4096,
 ) -> tuple[Any, Any, dict[str, Any]]:
-    """Load either a legacy .pt checkpoint or a Hugging Face / PEFT model."""
+    """Load a legacy .pt checkpoint, local GGUF / llama-server target, or HF / PEFT model."""
     dev = device or torch.device("cuda" if torch.cuda.is_available() else "cpu")
     if is_legacy_checkpoint_path(model_or_checkpoint):
         model, tokenizer, meta = load_checkpoint_model_and_tokenizer(
@@ -54,6 +55,20 @@ def load_any_model(
         )
         model.eval()
         return model, tokenizer, meta
+
+    if is_gguf_or_server_target(model_or_checkpoint):
+        adapter = LlamaServerAdapter(
+            model_or_checkpoint,
+            max_seq_len=max_seq_len,
+            n_gpu_layers=99 if dev.type == "cuda" else 0,
+        )
+        meta = {
+            "backend": "llama_server",
+            "model_name": adapter.model_name,
+            "params": adapter.num_parameters(),
+            "base_url": adapter.base_url,
+        }
+        return adapter, None, meta
 
     adapter = load_hf_model_and_adapter(
         model_or_checkpoint,
@@ -71,7 +86,7 @@ def load_any_model(
 
 
 def run_harness_rollout(
-    model_or_adapter: PyrenoiaLM | PyrenoiaByteLM | HFModelAdapter,
+    model_or_adapter: PyrenoiaLM | PyrenoiaByteLM | HFModelAdapter | LlamaServerAdapter,
     tokenizer: Any,
     question: str,
     executor: ToolExecutor | None,
@@ -99,7 +114,7 @@ def run_harness_rollout(
         source_registry.register(LocalRetrieverSource(effective_executor.retriever))
         effective_executor = ToolExecutor(source_registry)
 
-    if not isinstance(model_or_adapter, HFModelAdapter):
+    if not isinstance(model_or_adapter, (HFModelAdapter, LlamaServerAdapter)):
         return run_agent_rollout(
             model_or_adapter,
             tokenizer,

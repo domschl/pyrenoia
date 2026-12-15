@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import json
+import threading
 from dataclasses import dataclass
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from typing import Any
 
 import torch
 from torch import nn
@@ -17,8 +21,10 @@ from pyrenoia.hf import (
     GRPOTask,
     HFGenerationResult,
     HFModelAdapter,
+    LlamaServerAdapter,
     apply_text_lora,
     encode_chat_sft_example,
+    is_gguf_or_server_target,
     score_grpo_task,
     turns_to_chat_messages,
 )
@@ -270,3 +276,73 @@ def test_grpo_reward_scoring() -> None:
         cited_doc_ids=[],
     )
     assert score_grpo_task(abs_trace, abs_task) > 1.0
+
+
+def test_llama_server_adapter_http_rollout_and_stop_reattach() -> None:
+    assert is_gguf_or_server_target("http://127.0.0.1:8080")
+    assert not is_gguf_or_server_target("Qwen/Qwen3-4B-Instruct-2507")
+
+    # Simulate llama-server omitting the matched stop string "<|/call|>" from content
+    turns = [
+        {"content": '<|think|>Compute.<|/think|><|call|>calc(expr="6 * 7")', "stopping_word": "<|/call|>"},
+        {"content": "42", "stopping_word": ""},
+    ]
+
+    class _MockHandler(BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args: Any) -> None:
+            return
+
+        def do_GET(self) -> None:
+            if self.path == "/v1/models":
+                body = json.dumps({"data": [{"id": "pyrenoia-mock.gguf", "meta": {"n_params": 4_022_000_000}}]})
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(body.encode("utf-8"))
+                return
+            self.send_response(404)
+            self.end_headers()
+
+        def do_POST(self) -> None:
+            length = int(self.headers.get("Content-Length", "0"))
+            _ = self.rfile.read(length)
+            reply = turns.pop(0)
+            body = json.dumps(
+                {
+                    "choices": [
+                        {
+                            "message": {"role": "assistant", "content": reply["content"]},
+                            "stopping_word": reply["stopping_word"],
+                        }
+                    ],
+                    "usage": {"prompt_tokens": 12, "completion_tokens": 6},
+                    "timings": {"predicted_per_second": 95.0},
+                }
+            )
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(body.encode("utf-8"))
+
+    server = HTTPServer(("127.0.0.1", 0), _MockHandler)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        adapter = LlamaServerAdapter(f"http://127.0.0.1:{port}")
+        assert adapter.model_name == "pyrenoia-mock.gguf"
+        assert adapter.num_parameters() == 4_022_000_000
+        trace = run_harness_rollout(
+            adapter,
+            None,
+            "What is 6 * 7?",
+            ToolExecutor(None),
+            torch.device("cpu"),
+            max_tool_turns=2,
+        )
+        assert trace.tool_calls_valid == 1
+        assert trace.final_answer == "42"
+        assert adapter.last_timings.get("predicted_per_second") == 95.0
+    finally:
+        server.shutdown()
+        server.server_close()

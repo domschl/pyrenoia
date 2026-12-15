@@ -1,0 +1,265 @@
+"""Local GGUF / llama-server adapter for pyrenoia's unified research harness."""
+
+from __future__ import annotations
+
+import atexit
+import json
+import shutil
+import socket
+import subprocess
+import tempfile
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+from typing import Any
+
+from pyrenoia.hf.adapter import HFGenerationResult
+from pyrenoia.tools.protocol import CALL_END, CALL_START
+
+
+def is_gguf_or_server_target(target: str | Path) -> bool:
+    """Return True if target is an HTTP(S) llama-server URL or a local .gguf file."""
+    s = str(target).strip()
+    if s.startswith(("http://", "https://")):
+        return True
+    p = Path(s)
+    return p.suffix.lower() == ".gguf" and p.is_file()
+
+
+def _pick_free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
+
+
+def _reattach_stop_string(
+    text: str,
+    stop_strings: tuple[str, ...],
+    stopping_word: str | None = None,
+) -> tuple[str, str | None]:
+    """Ensure protocol end tags (e.g. <|/call|>, <|/notes|>) stripped by llama-server are restored."""
+    if stopping_word and stopping_word in stop_strings:
+        if not text.endswith(stopping_word):
+            return (text + stopping_word).strip(), stopping_word
+        return text.strip(), stopping_word
+
+    # Fallback when server omits `stopping_word` in OpenAI-compat response
+    if CALL_END in stop_strings and CALL_START in text and CALL_END not in text:
+        return (text + CALL_END).strip(), CALL_END
+    if "<|/notes|>" in stop_strings and "<|notes|>" in text and "<|/notes|>" not in text:
+        return (text + "<|/notes|>").strip(), "<|/notes|>"
+    return text.strip(), None
+
+
+class LlamaServerAdapter:
+    """OpenAI-compatible client for local llama-server (managed .gguf or running HTTP URL)."""
+
+    def __init__(
+        self,
+        target: str | Path,
+        *,
+        max_seq_len: int = 4096,
+        n_gpu_layers: int = 99,
+        startup_timeout_s: float = 90.0,
+        request_timeout_s: float = 120.0,
+        extra_server_args: tuple[str, ...] = (),
+    ) -> None:
+        self.target = str(target).strip()
+        self.max_seq_len = int(max_seq_len)
+        self.request_timeout_s = float(request_timeout_s)
+        self.tokenizer: Any = None
+        self._proc: subprocess.Popen[bytes] | None = None
+        self._stderr_file: Any = None
+        self._managed = False
+        self._n_params: int = 0
+        self.last_timings: dict[str, Any] = {}
+
+        if self.target.startswith(("http://", "https://")):
+            self.base_url = self.target.rstrip("/")
+            self.model_name = self.base_url
+        else:
+            gguf_path = Path(self.target).resolve()
+            if not gguf_path.is_file():
+                raise FileNotFoundError(f"GGUF file not found: {gguf_path}")
+            self.model_name = gguf_path.name
+            self.base_url = self._start_managed_server(
+                gguf_path,
+                n_gpu_layers=n_gpu_layers,
+                startup_timeout_s=startup_timeout_s,
+                extra_server_args=extra_server_args,
+            )
+
+        self._query_server_metadata()
+
+    def _start_managed_server(
+        self,
+        gguf_path: Path,
+        *,
+        n_gpu_layers: int,
+        startup_timeout_s: float,
+        extra_server_args: tuple[str, ...],
+    ) -> str:
+        server_bin = shutil.which("llama-server")
+        if not server_bin:
+            raise FileNotFoundError(
+                "llama-server not found on PATH. Install llama.cpp or pass an external http://... server URL."
+            )
+        port = _pick_free_port()
+        cmd = [
+            server_bin,
+            "-m",
+            str(gguf_path),
+            "--host",
+            "127.0.0.1",
+            "--port",
+            str(port),
+            "--ctx-size",
+            str(self.max_seq_len),
+            "-ngl",
+            str(n_gpu_layers),
+            "--no-webui",
+            "--log-verbosity",
+            "1",
+            *extra_server_args,
+        ]
+        # Use a temp file instead of subprocess.PIPE so verbose server logs can never fill
+        # the 64 KiB pipe buffer and deadlock long-running evaluation loops.
+        self._stderr_file = tempfile.TemporaryFile()  # noqa: SIM115
+        self._proc = subprocess.Popen(
+            cmd,
+            stdout=subprocess.DEVNULL,
+            stderr=self._stderr_file,
+        )
+        self._managed = True
+        atexit.register(self.close)
+
+        base_url = f"http://127.0.0.1:{port}"
+        deadline = time.time() + startup_timeout_s
+        while time.time() < deadline:
+            if self._proc.poll() is not None:
+                err = ""
+                if self._stderr_file is not None:
+                    self._stderr_file.seek(0)
+                    err = self._stderr_file.read().decode("utf-8", errors="replace")[-1200:]
+                raise RuntimeError(f"llama-server exited early (rc={self._proc.returncode}):\n{err}")
+            try:
+                with urllib.request.urlopen(f"{base_url}/health", timeout=2.0) as resp:
+                    if resp.status == 200:
+                        data = json.loads(resp.read().decode("utf-8"))
+                        if data.get("status") == "ok":
+                            return base_url
+            except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, OSError):
+                pass
+            time.sleep(0.25)
+
+        self.close()
+        raise TimeoutError(f"llama-server did not become healthy within {startup_timeout_s:.0f}s.")
+
+    def _query_server_metadata(self) -> None:
+        try:
+            with urllib.request.urlopen(f"{self.base_url}/v1/models", timeout=5.0) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+                models = data.get("data") or []
+                if models and isinstance(models[0], dict):
+                    meta = models[0].get("meta") or {}
+                    if isinstance(meta, dict) and meta.get("n_params"):
+                        self._n_params = int(meta["n_params"])
+                    if self.target.startswith(("http://", "https://")) and models[0].get("id"):
+                        self.model_name = str(models[0]["id"])
+        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, OSError, ValueError):
+            pass
+
+    @property
+    def server_pid(self) -> int | None:
+        return self._proc.pid if self._proc is not None else None
+
+    def eval(self) -> LlamaServerAdapter:
+        return self
+
+    def num_parameters(self, only_trainable: bool = False) -> int:
+        if only_trainable:
+            return 0
+        return self._n_params
+
+    def close(self) -> None:
+        if self._proc is not None:
+            proc = self._proc
+            self._proc = None
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=5.0)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait(timeout=3.0)
+            if proc.stderr is not None:
+                proc.stderr.close()
+        if self._stderr_file is not None:
+            try:
+                self._stderr_file.close()
+            except OSError:
+                pass
+            self._stderr_file = None
+
+    def __del__(self) -> None:
+        self.close()
+
+    def generate_turn(
+        self,
+        messages: list[dict[str, str]],
+        *,
+        max_new_tokens: int = 256,
+        temperature: float = 0.0,
+        top_k: int = 40,
+        stop_strings: tuple[str, ...] = (CALL_END,),
+    ) -> HFGenerationResult:
+        """Send one chat-completion turn to llama-server and normalize stop strings."""
+        payload: dict[str, Any] = {
+            "model": self.model_name,
+            "messages": messages,
+            "max_tokens": int(max_new_tokens),
+            "temperature": float(max(0.0, temperature)),
+            "stream": False,
+        }
+        if temperature <= 0.0:
+            payload["top_k"] = 1
+        elif top_k > 0:
+            payload["top_k"] = int(top_k)
+        stops = [s for s in stop_strings if s]
+        if stops:
+            payload["stop"] = stops
+
+        req = urllib.request.Request(
+            f"{self.base_url}/v1/chat/completions",
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=self.request_timeout_s) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+
+        choices = data.get("choices") or []
+        if not choices:
+            return HFGenerationResult(text="", token_ids=[], prompt_tokens=0, generated_tokens=0)
+
+        choice = choices[0]
+        msg = choice.get("message") or {}
+        raw_content = str(msg.get("content") or "")
+        stopping_word = choice.get("stopping_word") or data.get("stopping_word")
+        text, matched_stop = _reattach_stop_string(raw_content, stop_strings, stopping_word)
+
+        usage = data.get("usage") or {}
+        prompt_tokens = int(usage.get("prompt_tokens") or 0)
+        generated_tokens = int(usage.get("completion_tokens") or 0)
+        timings = data.get("timings")
+        if isinstance(timings, dict):
+            self.last_timings = timings
+
+        return HFGenerationResult(
+            text=text,
+            token_ids=[],
+            prompt_tokens=prompt_tokens,
+            generated_tokens=generated_tokens,
+            stopped_on=matched_stop,
+        )

@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import json
 import math
+import os
 import re
 import sqlite3
 import unicodedata
@@ -103,6 +104,7 @@ class EmbeddingGemma2Embedder:
 
     def _load(self) -> object:
         if self._model is None:
+            os.environ.setdefault("TRITON_DEFAULT_FP_FUSION", "1")
             import torch
             from sentence_transformers import SentenceTransformer
 

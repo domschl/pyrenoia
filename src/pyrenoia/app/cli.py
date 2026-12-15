@@ -67,8 +67,21 @@ def _open_hybrid_index(
     mrl_dim: int = 256,
 ) -> HybridMarkdownIndex | None:
     """Open an existing HybridMarkdownIndex, auto-attaching EmbeddingGemma 2 when vectors are present."""
-    if index_dir is None or not index_dir.exists():
+    if index_dir is None:
         return None
+    if not index_dir.exists():
+        raise FileNotFoundError(
+            f"Index directory does not exist: {index_dir}. "
+            f"Build one first with `pyrenoia index <markdown_dir> --use-embeddinggemma2`."
+        )
+    if not (index_dir / "index.sqlite").is_file():
+        hint_path = load_local_paths().data_dir / "index" / index_dir.name
+        hint = (
+            f" Did you mean `--index {hint_path}`?"
+            if (hint_path / "index.sqlite").is_file()
+            else f" First run `pyrenoia index {index_dir} --use-embeddinggemma2`, then pass `--index data/index/{index_dir.name}`."
+        )
+        raise FileNotFoundError(f"No built index found at {index_dir} (missing index.sqlite).{hint}")
     probe = HybridMarkdownIndex(index_dir, embedder=None)
     meta = probe.load_meta()
     idx_has_vecs = probe.has_vectors
@@ -286,6 +299,22 @@ def _load_model_universal(
     return model, tokenizer
 
 
+def _describe_index(index: HybridMarkdownIndex | None) -> tuple[str, int, int]:
+    """Return (human-readable status line, doc_count, chunk_count) for chat startup feedback."""
+    if index is None:
+        return "none (pure cognitive core + pyrenoia-DSL)", 0, 0
+    vec_tag = (
+        f"EmbeddingGemma2({index.vector_dim}d) + Script-BM25"
+        if (index.embedder is not None and index.has_vectors)
+        else "Script-BM25"
+    )
+    meta = index.load_meta()
+    n_docs = int(meta["docs"]) if isinstance(meta.get("docs"), int) else len(index.list_docs(limit=1_000_000))
+    n_chunks = int(meta["chunks"]) if isinstance(meta.get("chunks"), int) else 0
+    count_str = f"{n_docs:,} docs, {n_chunks:,} chunks" if n_chunks else f"{n_docs:,} docs"
+    return f"{index.db_path} ({count_str} | {vec_tag})", n_docs, n_chunks
+
+
 def run_single_query(
     checkpoint_path: str | Path,
     tokenizer_path: Path | None,
@@ -307,17 +336,26 @@ def run_single_query(
     plain: bool = False,
 ) -> RolloutTrace | None:
     tui = ResearchTUI(plain=plain)
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    model, tokenizer = _load_model_universal(
-        checkpoint_path,
-        tokenizer_path,
-        device,
-        adapter_path=adapter_path,
-        load_in_4bit=load_in_4bit,
-    )
     index = _open_hybrid_index(index_dir, use_embeddinggemma2=use_embeddinggemma2, mrl_dim=mrl_dim)
-
+    model: Any = None
     try:
+        ret_tag, n_docs, _ = _describe_index(index)
+        if index is not None:
+            if n_docs == 0:
+                tui.print_info(
+                    f"[warning] Index database {index.db_path} is empty (0 documents indexed).",
+                    style="bold yellow",
+                )
+            else:
+                tui.print_info(f"[index] {ret_tag}", style="cyan")
+        device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        model, tokenizer = _load_model_universal(
+            checkpoint_path,
+            tokenizer_path,
+            device,
+            adapter_path=adapter_path,
+            load_in_4bit=load_in_4bit,
+        )
         if use_kv_cache and index is not None:
             if isinstance(model, (PyrenoiaByteLM, HFModelAdapter, LlamaServerAdapter)) or isinstance(
                 tokenizer, ByteTokenizer
@@ -354,7 +392,7 @@ def run_single_query(
     finally:
         if index is not None:
             index.close()
-        if hasattr(model, "close"):
+        if model is not None and hasattr(model, "close"):
             model.close()
 
 
@@ -390,6 +428,7 @@ def run_interactive_chat(
     plain: bool = False,
 ) -> None:
     tui = ResearchTUI(plain=plain)
+    index = _open_hybrid_index(index_dir, use_embeddinggemma2=use_embeddinggemma2, mrl_dim=mrl_dim)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     model, tokenizer = _load_model_universal(
         checkpoint_path,
@@ -398,7 +437,6 @@ def run_interactive_chat(
         adapter_path=adapter_path,
         load_in_4bit=load_in_4bit,
     )
-    index = _open_hybrid_index(index_dir, use_embeddinggemma2=use_embeddinggemma2, mrl_dim=mrl_dim)
 
     executor = ToolExecutor(index)
     kv_session: _LatentKVSession | None = None
@@ -414,15 +452,7 @@ def run_interactive_chat(
 
     is_byte = isinstance(model, PyrenoiaByteLM)
     model_name = getattr(getattr(model, "cfg", None), "name", None) or getattr(model, "model_name", str(checkpoint_path))
-    ret_tag = "none (pure cognitive core + pyrenoia-DSL)"
-    if index is not None:
-        vec_tag = (
-            f"EmbeddingGemma2({index.vector_dim}d) + Script-BM25"
-            if (index.embedder is not None and index.has_vectors)
-            else "Script-BM25"
-        )
-        n_docs = len(index.list_docs(limit=100_000))
-        ret_tag = f"{vec_tag} ({n_docs:,} docs)"
+    ret_tag, n_docs, _ = _describe_index(index)
     mode_tag = f"kv-cache(k={kv_top_k})" if kv_session is not None else "4-tool + pyrenoia-DSL"
     tui.print_banner(
         model_name=model_name,
@@ -432,6 +462,12 @@ def run_interactive_chat(
         mode_tag=mode_tag,
         index_tag=ret_tag,
     )
+    if index is not None and n_docs == 0:
+        tui.print_info(
+            f"[warning] Index database {index.db_path} is empty (0 documents indexed). "
+            "Rebuild it with `pyrenoia index <markdown_dir> --use-embeddinggemma2`.",
+            style="bold yellow",
+        )
     if demo_dir is not None:
         tui.print_examples(_load_examples(demo_dir))
 
@@ -514,5 +550,5 @@ def run_interactive_chat(
     finally:
         if index is not None:
             index.close()
-        if hasattr(model, "close"):
+        if model is not None and hasattr(model, "close"):
             model.close()

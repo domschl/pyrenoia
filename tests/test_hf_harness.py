@@ -6,11 +6,14 @@ import json
 import threading
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
 from typing import Any
 
+import pytest
 import torch
 from torch import nn
 
+from pyrenoia.app.cli import _describe_index, _open_hybrid_index
 from pyrenoia.harness import (
     LocalRetrieverSource,
     SourceRegistry,
@@ -346,3 +349,34 @@ def test_llama_server_adapter_http_rollout_and_stop_reattach() -> None:
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_open_hybrid_index_no_stray_db_and_describe(tmp_path: Path) -> None:
+    raw_notes = tmp_path / "raw_notes"
+    raw_notes.mkdir()
+    (raw_notes / "note.md").write_text("# Hello\nWorld", encoding="utf-8")
+
+    with pytest.raises(FileNotFoundError, match="missing index.sqlite"):
+        _open_hybrid_index(raw_notes)
+    # Must NOT create a stray index.sqlite inside raw_notes
+    assert not (raw_notes / "index.sqlite").exists()
+
+    # Build a real index and verify startup description includes DB path and counts
+    from pyrenoia.tools import HybridMarkdownIndex
+
+    built_dir = tmp_path / "built_idx"
+    idx = HybridMarkdownIndex(built_dir, embedder=None)
+    idx.index_markdown_directory(raw_notes)
+    idx.close()
+
+    opened = _open_hybrid_index(built_dir, use_embeddinggemma2=False)
+    assert opened is not None
+    try:
+        desc, n_docs, n_chunks = _describe_index(opened)
+        assert n_docs == 1
+        assert n_chunks == 1
+        assert str(built_dir / "index.sqlite") in desc
+        assert "1 docs" in desc
+        assert "Script-BM25" in desc
+    finally:
+        opened.close()

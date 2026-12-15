@@ -8,6 +8,9 @@ import shlex
 import subprocess
 from pathlib import Path
 
+# Keep Triton FP fusion enabled by default (matches PyTorch 2.15 + Triton 3.9+ and silences deprecation warning)
+os.environ.setdefault("TRITON_DEFAULT_FP_FUSION", "1")
+
 from pyrenoia.app.adapt import (
     build_train_corpus_command,
     evaluate_adapted_corpus,

@@ -19,7 +19,7 @@
 - **[Plan 001 — Open-Weights Cognitive Core (`plan/001_finetune_plan.md`)](plan/001_finetune_plan.md):**
   - **Stage 1 (Done):** Unified HF/PEFT adapter + 11-model zero-shot sweep + 7-model LoRA bake-off; locked **`Qwen/Qwen3-4B-Instruct-2507`** (`100%` Gate 2 / DSL / Live Wiki, `90%` SQuAD EM, `80%` GSM8K).
   - **Stage 2 (Done):** Calibrated multi-turn & `<|notes|>` compaction SFT on `Qwen/Qwen3-4B-Instruct-2507` (`100%` Gate 2, `100%/100%` compaction, `91.7%` Wiki 1-hop, `90%` SQuAD EM, `62%` GSM8K).
-  - **Stage 3 (Next):** On-policy verifiable GRPO / RLVR over `SQuAD v2` abstention, direct chat routing, `pyrenoia-DSL`, and live retrieval.
+  - **Stage 3 (Review):** On-policy verifiable GRPO (`Stage 3a`: `80%` SQuAD unans, `100%` chat, `100%` Wiki 2-hop; `Stage 3b` with interleaved SFT: `83.3%` Wiki 1-hop, `86%` SQuAD EM, `100%` Wiki chat); reviewing gate-polish options before Stage 4.
   - **Stage 4:** Merged local deployment (`GGUF` / BF16) in `pyrenoia chat` clearing the `v1.0.0` release gate.
 
 ## Quickstart
@@ -49,6 +49,7 @@ TRITON_DEFAULT_FP_FUSION=1 uv run python scripts/eval_ood.py --checkpoint <path>
 ```
 
 ## Documentation
+- **[Epoch 1 & Epoch 2 Project History](docs/EPOCH_HISTORY.md):** Complete narrative connecting Epoch 1 (from-scratch `12M–201M` research) and Epoch 2 (open-weights fine-tuning + harness co-design).
 - **[`pyrenoia-DSL` Language Reference](docs/DSL_REFERENCE.md):** Complete syntax, `let` bindings, `|>` pipelines, bounded recursion, SymPy symbolic bridge, `prove(...)` logic engine, and sandbox limits.
 - **[Local Research Guide](docs/LOCAL_RESEARCH_GUIDE.md):** Indexing and querying local Markdown libraries with hybrid `EmbeddingGemma 2` + BM25.
 - **[Datasets & Licenses](docs/DATASETS.md):** Open-licensed dataset manifests and verification rules.

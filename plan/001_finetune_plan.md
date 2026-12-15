@@ -119,6 +119,22 @@ Adapt `src/pyrenoia/train/grpo.py` for PEFT LoRA adapters (`kl_beta` anchored to
 - `pyrenoia-DSL` & `word_math` exact execution, and
 - Direct no-tool chat routing discipline.
 
+### 4.1 Stage 3 & Stage 3b GRPO Results (`Qwen/Qwen3-4B-Instruct-2507`)
+
+| Benchmark Suite | Metric | Stage 2 SFT | Stage 3a GRPO | Stage 3b GRPO+SFT | `v1.0.0` Target |
+| :--- | :--- | :---: | :---: | :---: | :---: |
+| **Full Gate 2 (`220`)** | `Syn / Calc / Ret / Cite / Abst` | **`100%`** all (`0` hal) | **`100%`** all (`0` hal) | `100/100/98.9/100/100%` (`0` hal) | `≥ 98.0%` |
+| **Live Wiki (`40`)** | 1-Hop Grounded Acc | **`91.7%`** | `50.0%` | `83.3%` | `≥ 85.0%` |
+| **Live Wiki (`40`)** | Multi-Hop + `calc` Acc | `75.0%` | **`100.0%`** | `75.0%` | `≥ 75.0%` |
+| **Live Wiki (`40`)** | Word Math / Abstention | **`100% / 100%`** | **`100% / 100%`** | `100% / 75.0%` | `≥ 85% / ≥ 90%` |
+| **Live Wiki (`40`)** | Direct Conceptual Chat | `75.0%` | **`100.0%`** | **`100.0%`** | `≥ 90.0%` |
+| **OOD Chat (`4`)** | No-Tool Chat Routing | `25.0%` | **`100.0%`** | `75.0%` | `≥ 90.0%` |
+| **OOD `SQuAD v2` (`50` ans)** | Answerable Span EM / Cite | **`90.0%`** / `94.0%` | `64.0%` / `66.0%` | `86.0%` / `90.0%` | `≥ 70.0%` |
+| **OOD `SQuAD v2` (`50` unans)** | Unanswerable Abstention | `12.0%` | **`80.0%`** | `2.0%` | `≥ 70.0%` |
+| **OOD `GSM8K` (`50`)** | Exact Match / Tool Syntax | `62.0%` / `99.3%` | **`68.0%`** / `98.6%` | `62.0%` / `99.3%` | `≥ 60.0%` |
+| **Compaction (`6` tasks)** | `<\|notes\|>` Ans / Cite Ret | **`100% / 100%`** (`0` hal) | **`100% / 100%`** (`0` hal) | **`100% / 100%`** (`0` hal) | `≥ 95.0%` |
+| **Full `pyrenoia-DSL` (`160`)** | Overall / Tool Syntax | **`88.1%`** / `100%` | `75.0%` / `100%` | `76.2%` / `100%` | `≥ 98.0%` |
+
 ---
 
 ## 5. Stage 4 — Always-On Local Deployment (`GGUF`) & `v1.0.0` Release Gate
@@ -152,5 +168,5 @@ Merge the winning LoRA adapter back into base weights and export `GGUF` (`Q4_K_M
 | **Stage 1.2** | **Zero-Shot Suitability Sweep:** Scored all `11` Apache-2.0/MIT candidates zero-shot on all 4 suites + compaction probe (`runs/eval/stage1_2_zeroshot_summary.json`). | **DONE** |
 | **Stage 1.3** | **Standardized LoRA Bake-Off:** Fine-tuned `7` candidates across all families (`runs/eval/stage1_3_bakeoff_summary.json`); locked **`Qwen/Qwen3-4B-Instruct-2507`** as the winning base model. | **DONE** |
 | **Stage 2** | **Calibrated Multi-Turn & Compaction SFT (`Qwen/Qwen3-4B-Instruct-2507`):** Trained `1,500` steps (`24,000` examples + `4,000` `<|notes|>` compaction traces); cleared Gate 2 (`100%`), Live Wiki (`91.7%` 1-hop, `75%` 2-hop, `100%` math/abstain), Compaction (`100%/100%`), GSM8K (`62%`), and SQuAD EM (`90%`). | **DONE** |
-| **Stage 3** | **On-Policy GRPO / RLVR (LoRA in Harness):** Verifiable reward polish targeting `SQuAD v2` unanswerable abstention (`12% → ≥70%`), direct no-tool chat routing (`25%/75% → ≥90%`), `pyrenoia-DSL` (`88.1% → ≥98%`), live Wiki, and compaction fidelity. | **NEXT** |
+| **Stage 3** | **On-Policy GRPO / RLVR (LoRA in Harness):** Ran Stage 3a (`160` steps, `80%` SQuAD Unans, `100%` Chat, `100%` Wiki 2-hop) and Stage 3b (`160` steps + interleaved SFT `sft_beta=0.25`, `mean_kl=0.0073`); none of Stage 2–3b yet clears *all* `v1.0.0` gate thresholds simultaneously (see Section 4.1). | **REVIEW** |
 | **Stage 4** | **Merge, Quantize (`GGUF`), & `v1.0.0` Gate:** Verify `< 4–6 GB` always-on footprint, clear all release thresholds, and ship `pyrenoia chat`. | **GATE** |

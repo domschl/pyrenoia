@@ -90,3 +90,17 @@
   - Fernandes, P., Ghorbani, B., Garcia, X., Freitag, M., & Firat, O. (2023). *Scaling Laws for Multilingual Neural Machine Translation.* ICML 2023 (`arXiv:2302.09650`).
   - Chang, T. A., Arnett, C., Tu, Z., & Bergen, B. K. (2024). *When is Multilinguality a Curse? Language Modeling for 250 High- and Low-Resource Languages* (`arXiv:2311.09205`).
 - **FineWeb-2 (Open Multilingual Corpus):** Penedo, G., Kydlíček, H., Sabolčec, V., Messmer, B., Foroutan, N., Jaggi, M., von Werra, L., & Wolf, T. (2025). *FineWeb2: One Pipeline to Scale Them All — Adapting Pre-Training Data Processing to Every Language* (`HuggingFaceFW/fineweb-2`, ODC-By).
+
+---
+
+## 9. Epoch 2 — Open-Weights Fine-Tuning, QLoRA & Compaction References
+
+- **LoRA (Low-Rank Adaptation):** Hu, E. J., Shen, Y., Wallis, P., Allen-Zhu, Z., Li, Y., Wang, S., Wang, L., & Chen, W. (2022). *LoRA: Low-Rank Adaptation of Large Language Models.* ICLR 2022 (`arXiv:2106.09685`). Implemented via `peft` in `src/pyrenoia/hf/adapter.py` (`apply_text_lora`).
+- **QLoRA & 4-bit NF4 Quantization:** Dettmers, T., Pagnoni, A., Holtzman, A., & Zettlemoyer, L. (2023). *QLoRA: Efficient Finetuning of Quantized LLMs.* NeurIPS 2023 (`arXiv:2305.14314`). Enables 3B–4B open-weights fine-tuning on a single 12 GB GPU (`src/pyrenoia/hf/adapter.py`, `src/pyrenoia/hf/sft.py`).
+- **Open-Weights Candidate Families (Stage 1.2–1.3):**
+  - **Qwen3 / Qwen3.5:** Qwen Team (2025–2026). *Qwen3 Technical Report* (`arXiv:2505.09388`) and `Qwen/Qwen3-4B-Instruct-2507` / `Qwen/Qwen3.5-{0.8B,2B,4B}` (Apache-2.0, Gated DeltaNet + Gated Attention).
+  - **SmolLM3:** HuggingFaceTB (2025). `HuggingFaceTB/SmolLM3-3B` (Apache-2.0, 11.2T-token open recipe, GQA + NoPE).
+  - **Gemma 4:** Google DeepMind (2026). `google/gemma-4-E2B-it` (Apache-2.0, Per-Layer Embeddings + 4:1 sliding/global attention).
+  - **Granite 4.2 & Phi-4-mini:** IBM (`ibm-granite/granite-4.2-3b`, Apache-2.0) and Microsoft (`microsoft/Phi-4-mini-instruct`, MIT).
+- **Working-Memory Context Compaction (`<|notes|>`):** Packer, C., Wooders, S., Lin, K., Fang, V., Patil, S. G., Stoica, I., & Gonzalez, J. E. (2023). *MemGPT: Towards LLMs as Operating Systems* (`arXiv:2310.08560`); Zhang, Y., et al. (2024). *Chain of Agents: Large Language Models Collaborating on Long-Context Tasks* (`arXiv:2406.02818`). Implemented in `src/pyrenoia/harness/compaction.py`.
+- **Dual-Adapter GRPO & Unbiased KL Estimator:** Shao, Z., et al. (2024) *DeepSeekMath* (`arXiv:2402.03300`); Schulman, J. (2020) *Approximating KL Divergence* (k3 estimator). Implemented with interleaved SFT replay in `src/pyrenoia/hf/grpo.py`.

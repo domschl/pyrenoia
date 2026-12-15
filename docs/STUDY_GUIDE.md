@@ -254,3 +254,42 @@ Trained on 100% public UTF-8 data (`8.0 GB` flat WSD plateau + `1.50 GB` `8 KB` 
 - **All-time project OOD records:** **`12.0%` GSM8K (`100%` syntax)**, **`28.0%` SQuAD EM**, **`52.0%` SQuAD unanswerable abstention**, and **`46.0%` (`1h`) SQuAD target citation** (unlocked by `--randomize-doc-ids` breaking the `d0xx` byte-copy prior!).
 
 - **Further Study:** Pagnoni et al. *Byte Latent Transformer (BLT)* (`arXiv:2412.09871`); Hwang, Wang, & Gu *Dynamic Chunking for End-to-End Hierarchical Sequence Modeling (H-Net)* (`arXiv:2507.07955`); Conneau et al. *Unsupervised Cross-lingual Representation Learning at Scale* (`arXiv:1911.02116`); Fernandes et al. *Scaling Laws for Multilingual Neural Machine Translation* (`arXiv:2302.09650`).
+
+---
+
+## Chapter 11 — Epoch 2: Open-Weights Fine-Tuning & Zero Vocab Surgery
+**Code:** [`src/pyrenoia/hf/adapter.py`](../src/pyrenoia/hf/adapter.py) · [`src/pyrenoia/hf/sft.py`](../src/pyrenoia/hf/sft.py)
+
+### Why Zero Vocab Surgery?
+In Epoch 1, we reserved 32 special token IDs (`<|think|>`, `<|call|>`, `<|result|>`, `<|cite|>`) from day 1. In Epoch 2, we adapt pretrained `0.8B–4B` open-weights models without resizing embeddings:
+- All protocol tags (`<|think|>`, `<|call|>`, `<|result|>`, `<|notes|>`, `<|cite|>doc_id<|/cite|>`) are rendered as **plain-text markers inside each model's native chat template** (`tokenizer.apply_chat_template`).
+- **Pitfall Caught (`Qwen3.5` Chat-Template Drift):** Some chat templates (notably `Qwen3.5`) strip `<think>\n\n</think>` from *non-final* assistant turns when rendering a full multi-turn conversation. Computing assistant loss masks via prefix-length differences drifts by ~18 characters and masks out `<|think|>` / `<|call|>`. Locating each assistant turn sequentially in `full_text` with `return_offsets_mapping=True` (`encode_chat_sft_example`) guarantees 100% exact token masking across every model family.
+
+- **Further Study:** Hu et al. (2022) *LoRA* (`arXiv:2106.09685`).
+
+---
+
+## Chapter 12 — Fitting 4B–5B Models on One 12 GB GPU
+**Code:** [`src/pyrenoia/hf/adapter.py`](../src/pyrenoia/hf/adapter.py) · [`src/pyrenoia/hf/sft.py`](../src/pyrenoia/hf/sft.py)
+
+### Three Concrete 12 GB VRAM Bottlenecks (and Fixes)
+1. **Large-Vocab `lm_head` Upcasting:** `peft.prepare_model_for_kbit_training()` casts `lm_head` and norms to `fp32`. On `248K`-vocab models (`Qwen3.5-4B`), `248,320 × 2,560 × 4B ≈ 2.54 GB` of extra VRAM causes immediate OOMs. Enabling `gradient_checkpointing_enable()` + `enable_input_require_grads()` directly keeps `lm_head` in `bf16` and saves ~2.5 GB.
+2. **Unused Multimodal Towers:** `Qwen3.5` and `Gemma 4` ship vision/audio encoders (`0.45B–0.6B` params) inside `ForConditionalGeneration`. `strip_non_text_towers()` deletes those submodules before LoRA attachment and inference reload.
+3. **Unquantized Per-Layer Embeddings (Gemma 4 PLE):** `bitsandbytes` only quantizes `nn.Linear`, leaving `Gemma 4 E2B`'s `embed_tokens_per_layer` (`262,144 × 35 × 256 = 2.35B` params = `4.70 GB` in `bf16`) on GPU. `offload_per_layer_embeddings()` pins that frozen lookup table to CPU, allowing `gemma-4-E2B-it` to train cleanly in 12 GB VRAM.
+
+- **Further Study:** Dettmers et al. (2023) *QLoRA* (`arXiv:2305.14314`).
+
+---
+
+## Chapter 13 — Harness-Native `<|notes|>` Compaction & Dual-Adapter GRPO
+**Code:** [`src/pyrenoia/harness/compaction.py`](../src/pyrenoia/harness/compaction.py) · [`src/pyrenoia/hf/grpo.py`](../src/pyrenoia/hf/grpo.py)
+
+### `<|notes|>` Context Compaction
+When multi-hop retrieval overflows a small KV-cache budget, the harness triggers a learned compaction step (`compact_messages_with_agent`), compressing verbose `<|result|>` passages into a `<|notes|>...<|/notes|>` block while retaining every `doc_id` citation. Stage 2 SFT trains both **distillation** (`<|result|> → <|notes|>`) and **post-compaction reasoning** (`<|notes|> → answer`), lifting compaction accuracy from `0% → 100%` (`0` hallucinated cites).
+
+### Dual-Adapter GRPO + Interleaved SFT Replay
+Loading both the trainable `"default"` adapter and a frozen Stage 2 `"ref"` adapter onto the **same** 4-bit base model enables exact KL-regularized GRPO (`Schulman k3`) with zero extra base VRAM (`6.6–7.0 GB`). Our Stage 3a vs. 3b experiments revealed a fundamental RLVR trade-off:
+- **Unbalanced GRPO (`Stage 3a`, 2:1 unanswerable:answerable):** Lifted `SQuAD Unans` (`12% → 80%`) and `Chat` (`25% → 100%`), but induced over-abstention on `Wiki 1-hop` (`91.7% → 50%`).
+- **Interleaved SFT Replay (`Stage 3b`, `sft_beta=0.25`):** Cut KL drift `4×` (`0.0286 → 0.0073`), preserving `Wiki 1-hop` (`83.3%`) and `SQuAD EM` (`86%`), while damping the unanswerable-abstention signal (`2%`). Tuning that balance (`sft_beta`, unanswerable ratio, and DSL replay) is the key lever for clearing all `v1.0.0` release gates simultaneously.
+
+- **Further Study:** Shao et al. (2024) *DeepSeekMath* (`arXiv:2402.03300`); Packer et al. (2023) *MemGPT* (`arXiv:2310.08560`).

@@ -94,3 +94,26 @@ uv run python scripts/prepare_data.py
 # Generate deterministic synthetic + normalized public Phase 3 datasets
 uv run python scripts/prepare_phase3_data.py
 ```
+
+---
+
+## 6. Epoch 2 Datasets (Calibrated `v3` SFT, Stage 2 `<|notes|>` Compaction & Stage 3 GRPO)
+
+Epoch 2 reuses the open-licensed Epoch 1 retrieval/DSL/QA foundations and adds three post-training datasets in `data/phase5_en_rag_v3_calibrated/`:
+
+### 6.1 Calibrated `v3` SFT (`sft/train.jsonl`: `96,844` train / `1,976` val)
+- **Grounded Wikipedia & Semantic QA (`~26,600`):** `v3_wiki_1hop_multipart` (`19,580`), `v3_wiki_calc_1doc` (`3,676`), `v3_wiki_calc_2doc` (`3,675`), `v3_drop_semantic` (`2,086`), `v3_hotpot_semantic` (`1,325`).
+- **Abstention & No-Tool Chat Calibration (`~27,900`):** `v3_conceptual_qa_direct` (`14,707`), `v3_abstain_entity_clean` (`11,762`), `abstention` (`1,474`).
+- **`pyrenoia-DSL` & Verifiable Math (`~26,800`):** `dsl-pipelines` (`3,437`), `dsl-bindings` (`3,436`), `dsl-symbolic` (`3,423`), `dsl-logic` + `dsl-logic-d2..d5` (`7,336`), `math-gsm8k-clean` (`6,795`), `v3_word_math_direct` (`4,422`), `math-svamp` (`1,369`), `calc_1/2/3step` (`3,921`).
+- **Multi-Hop Synthetic Retrieval (`~4,400`):** `retrieval_1hop` (`1,472`), `retrieval_2hop` (`1,470`), `retrieval_calc` (`1,478`).
+
+### 6.2 Stage 2 Compaction SFT (`sft_stage2/`: `24,000` train / `614` val)
+- Generated deterministically by [`scripts/prepare_stage2_compaction_sft.py`](../scripts/prepare_stage2_compaction_sft.py):
+  - `20,000` proportionally stratified examples from `v3` SFT.
+  - `4,000` verifier-gated `<|notes|>` compaction traces (`stage2_compaction_distill` + `stage2_compaction_answer`), filtered for `0` hallucinated `doc_id`s.
+
+### 6.3 Stage 3a / 3b On-Policy GRPO Task Pools (`scripts/train_stage3_grpo.py`)
+- Strictly disjoint from all locked validation/test sets:
+  - `rajpurkar/squad_v2` `train` split (`60` answerable + `60` unanswerable in Stage 3b; `40`/`80` in Stage 3a).
+  - `36` direct conceptual chat prompts (`requires_tool=False`).
+  - `40` `v3_wiki_1hop_multipart` retrieval tasks + `40` `dsl-*` / `calc_*` tasks from `v3` `train.jsonl`.

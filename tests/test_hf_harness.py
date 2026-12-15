@@ -14,13 +14,16 @@ from pyrenoia.harness import (
     verify_compaction_citations,
 )
 from pyrenoia.hf import (
+    GRPOTask,
     HFGenerationResult,
     HFModelAdapter,
     apply_text_lora,
     encode_chat_sft_example,
+    score_grpo_task,
     turns_to_chat_messages,
 )
 from pyrenoia.tools import Document, InMemoryBM25Retriever, ToolExecutor
+from pyrenoia.tools.rollout import RolloutTrace
 
 
 @dataclass
@@ -210,3 +213,60 @@ def test_chat_sft_encoding_masks_non_assistant_turns() -> None:
     assert len(ids) == len(labels)
     assert labels[0] == -100
     assert any(lbl != -100 for lbl in labels)
+
+
+def test_grpo_reward_scoring() -> None:
+    chat_task = GRPOTask(
+        task_id="c1",
+        category="direct_chat",
+        question="What is a stack?",
+        expected_answer="stack",
+        requires_tool=False,
+    )
+    clean_trace = RolloutTrace(
+        question="What is a stack?",
+        full_ids=[],
+        assistant_mask=[],
+        rendered_text="",
+        final_answer="A stack is a LIFO data structure.",
+        tool_calls_raw=[],
+        tool_calls_valid=0,
+        tool_calls_total=0,
+        retrieved_doc_ids=set(),
+        cited_doc_ids=[],
+    )
+    spurious_trace = RolloutTrace(
+        question="What is a stack?",
+        full_ids=[],
+        assistant_mask=[],
+        rendered_text="",
+        final_answer="A stack is a LIFO data structure.",
+        tool_calls_raw=["search(query='stack')"],
+        tool_calls_valid=1,
+        tool_calls_total=1,
+        retrieved_doc_ids={"d1"},
+        cited_doc_ids=[],
+    )
+    assert score_grpo_task(clean_trace, chat_task) == 1.0
+    assert score_grpo_task(spurious_trace, chat_task) == -1.0
+
+    abs_task = GRPOTask(
+        task_id="a1",
+        category="abstain",
+        question="Who won?",
+        expected_answer="",
+        should_abstain=True,
+    )
+    abs_trace = RolloutTrace(
+        question="Who won?",
+        full_ids=[],
+        assistant_mask=[],
+        rendered_text="",
+        final_answer="I could not find this information in the provided documents.",
+        tool_calls_raw=["search(query='winner')"],
+        tool_calls_valid=1,
+        tool_calls_total=1,
+        retrieved_doc_ids={"d1"},
+        cited_doc_ids=[],
+    )
+    assert score_grpo_task(abs_trace, abs_task) > 1.0

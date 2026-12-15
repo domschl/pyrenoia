@@ -13,7 +13,13 @@ from pyrenoia.harness import (
     run_harness_rollout,
     verify_compaction_citations,
 )
-from pyrenoia.hf import HFGenerationResult, HFModelAdapter, apply_text_lora
+from pyrenoia.hf import (
+    HFGenerationResult,
+    HFModelAdapter,
+    apply_text_lora,
+    encode_chat_sft_example,
+    turns_to_chat_messages,
+)
 from pyrenoia.tools import Document, InMemoryBM25Retriever, ToolExecutor
 
 
@@ -181,3 +187,26 @@ def test_harness_rollout_tools_citations_and_compaction() -> None:
     valid, halluc = verify_compaction_citations(notes_section, tr.retrieved_doc_ids)
     assert "d_paris" in valid
     assert halluc == []
+
+
+def test_chat_sft_encoding_masks_non_assistant_turns() -> None:
+    tok = _FakeTokenizer()
+    # Make encode return 1 token per whitespace-separated word for exact offset checks
+    adapter = HFModelAdapter(_ToyMultimodalTextModel(), tok, model_name="toy", device=torch.device("cpu"))
+    turns = [
+        {"role": "system", "content": "sys prompt"},
+        {"role": "user", "content": "question here"},
+        {"role": "think", "content": "need calc"},
+        {"role": "call", "content": "calc(expr='1+1')"},
+        {"role": "result", "content": "2"},
+        {"role": "assistant", "content": "answer is 2"},
+    ]
+    msgs = turns_to_chat_messages(turns)
+    assert [m["role"] for m in msgs] == ["system", "user", "assistant", "user", "assistant"]
+    assert "<|think|>need calc<|/think|><|call|>calc(expr='1+1')<|/call|>" == msgs[2]["content"]
+    assert msgs[3]["content"] == "<|result|>2<|/result|>"
+
+    ids, labels = encode_chat_sft_example(adapter, turns, max_seq_len=512)
+    assert len(ids) == len(labels)
+    assert labels[0] == -100
+    assert any(lbl != -100 for lbl in labels)

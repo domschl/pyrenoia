@@ -75,6 +75,22 @@ Before committing to full multi-stage post-training, wire up the lean harness + 
 - Train each with standardized LoRA (`r=32, alpha=64`, `target_modules="all-linear"` restricted to the text backbone—excluding vision/audio encoders—so hybrid/linear-attention models like `Qwen3.5` Gated DeltaNet adapt all linear projections alongside `q/k/v/o/gate/up/down`, `ctx=4096`, `bf16` or 4-bit QLoRA for `3B+` / `E2B`, cosine LR `2e-4`, `1–2` epochs) on our calibrated `v3` SFT dataset (`data/phase5_en_rag_v3_calibrated/sft/`).
 - Compare accuracy vs. footprint (`tok/s`, RAM/VRAM) across all suites to lock the **winning always-on base model(s)** for Stages 2–4.
 
+### 2.5 Stage 1.2 & 1.3 Bake-Off Results (Completed, `1×` RTX 4070 Ti `12 GB`)
+- **Stage 1.2 Zero-Shot Sweep (`11` Apache-2.0/MIT models):** Separated tool-format friction from reasoning/math capability (`Qwen/Qwen3-4B-Instruct-2507` led RAG/compaction at `67%` SQuAD EM, `73%` GSM8K, `100%/100%` compaction; `SmolLM3-3B` hit `80%` GSM8K despite `0%` zero-shot custom tag syntax).
+- **Stage 1.3 Standardized LoRA Bake-Off (`7` models, `500` steps / `8,000` `v3` SFT examples, `r=32, alpha=64`, `DEFAULT_SYSTEM_PROMPT`):**
+
+| Model | 4-bit | Val Loss | Train VRAM | Tok/s | Gate 2 (`syn/ret/calc/cite/abst`) | DSL | Live Wiki (`1h/2h/abst/chat`) | OOD (`SQuAD/GSM8K`) | Compaction (`ans/cite`) |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **`Qwen/Qwen3-4B-Instruct-2507`** | Yes | `0.1460` | `9.83 GB` | `24.3` | **`100/100/100/100/100%`** | **`100%`** | **`100/100/100/100%`** | **`90% / 80%`** | `0% / 100%` |
+| `HuggingFaceTB/SmolLM3-3B` | Yes | `0.1601` | `7.84 GB` | `27.6` | `98/100/85/100/100%` | `97%` | `100/75/75/75%` | `80% / 65%` | `100% / 100%` |
+| `google/gemma-4-E2B-it` | Yes | `0.1707` | `9.63 GB` | `19.8` | `100/100/100/100/100%` | `100%` | `92/75/88/100%` | `85% / 40%` | `0% / 100%` |
+| `Qwen/Qwen3.5-4B` | Yes | `0.1416` | `10.76 GB` | `22.4` | `100/100/75/100/100%` | `100%` | `83/100/100/75%` | `90% / 50%` | `100% / 0%` |
+| `ibm-granite/granite-4.2-3b` | Yes | `0.1546` | `8.59 GB` | `23.8` | `100/100/100/93/100%` | `100%` | `83/62/100/0%` | `85% / 70%` | `100% / 100%` |
+| `Qwen/Qwen3.5-2B` | Yes | `0.1522` | `10.57 GB` | `28.2` | `100/47/30/47/100%` | `72%` | `0/0/50/75%` | `20% / 20%` | `100% / 100%` |
+| `Qwen/Qwen3.5-0.8B` | No | `0.1644` | `8.04 GB` | `40.2` | `100/33/25/47/100%` | `69%` | `0/0/50/75%` | `15% / 5%` | `0% / 0%` |
+
+- **Locked Winner for Stages 2–4:** **`Qwen/Qwen3-4B-Instruct-2507`** (Apache-2.0, `100%` across Gate 2, DSL, and all 4 Live Wiki categories, `90%` SQuAD EM, `80%` GSM8K). (`HuggingFaceTB/SmolLM3-3B` is retained as the documented `< 4 GB` co-resident runner-up.)
+
 ---
 
 ## 3. Stage 2 — Calibrated Multi-Turn & Compaction SFT
@@ -126,9 +142,9 @@ Merge the winning LoRA adapter back into base weights and export `GGUF` (`Q4_K_M
 
 | Stage | Deliverable | Status |
 | :--- | :--- | :---: |
-| **Stage 1.1** | **HF / PEFT Adapter (`src/pyrenoia/hf/`) & Lean Harness (`src/pyrenoia/harness/`):** Unified `.generate()` / chat-template adapter, tool dispatcher, pluggable retrieval/source contract, and `<|notes|>` compaction hook wired into `eval_*.py` and `pyrenoia chat`. | **NEXT** |
-| **Stage 1.2** | **Zero-Shot Suitability Sweep:** Score `0.36B–4B` open candidates zero-shot on all 4 locked suites + compaction probe + `tok/s` / RAM-VRAM footprint. | **PLANNED** |
-| **Stage 1.3** | **Standardized LoRA Bake-Off:** Fine-tune top 3–4 candidates on `v3` SFT; lock winning always-on base model(s). | **PLANNED** |
-| **Stage 2** | **Calibrated Multi-Turn & Compaction SFT:** Fix `bindings`, `abstain`, `direct_chat`, and add verifier-gated `<|notes|>` compaction traces; verify zero free-prose confabulation. | **PLANNED** |
+| **Stage 1.1** | **HF / PEFT Adapter (`src/pyrenoia/hf/`) & Lean Harness (`src/pyrenoia/harness/`):** Unified `.generate()` / chat-template adapter, tool dispatcher, pluggable retrieval/source contract, and `<|notes|>` compaction hook wired into `eval_*.py` and `pyrenoia chat`. | **DONE** |
+| **Stage 1.2** | **Zero-Shot Suitability Sweep:** Scored all `11` Apache-2.0/MIT candidates zero-shot on all 4 suites + compaction probe (`runs/eval/stage1_2_zeroshot_summary.json`). | **DONE** |
+| **Stage 1.3** | **Standardized LoRA Bake-Off:** Fine-tuned `7` candidates across all families (`runs/eval/stage1_3_bakeoff_summary.json`); locked **`Qwen/Qwen3-4B-Instruct-2507`** as the winning base model. | **DONE** |
+| **Stage 2** | **Calibrated Multi-Turn & Compaction SFT (`Qwen/Qwen3-4B-Instruct-2507`):** Add verifier-gated `<|notes|>` compaction traces + calibrated `v3` SFT; verify zero free-prose confabulation and full locked evals. | **NEXT** |
 | **Stage 3** | **On-Policy GRPO / RLVR (LoRA in Harness):** Verifiable reward polish over live Wiki, compaction fidelity, DSL, math, and abstention traps. | **PLANNED** |
 | **Stage 4** | **Merge, Quantize (`GGUF`), & `v1.0.0` Gate:** Verify `< 4–6 GB` always-on footprint, clear all release thresholds, and ship `pyrenoia chat`. | **GATE** |

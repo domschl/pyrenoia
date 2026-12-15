@@ -71,6 +71,55 @@ def _freeze_non_text_towers(model: torch.nn.Module) -> None:
             param.requires_grad_(False)
 
 
+def strip_non_text_towers(model: torch.nn.Module) -> int:
+    """Remove unused vision/audio/projector submodules to reclaim VRAM in text-only mode."""
+    removed = 0
+    containers = [model]
+    inner = getattr(model, "model", None)
+    if isinstance(inner, torch.nn.Module):
+        containers.append(inner)
+    attr_names = (
+        "visual",
+        "vision_tower",
+        "vision_model",
+        "audio_tower",
+        "audio_model",
+        "multi_modal_projector",
+        "mm_projector",
+        "embed_vision",
+        "embed_audio",
+    )
+    for container in containers:
+        for attr in attr_names:
+            if hasattr(container, attr) and getattr(container, attr) is not None:
+                delattr(container, attr)
+                removed += 1
+    return removed
+
+
+def offload_per_layer_embeddings(model: torch.nn.Module, target_device: torch.device) -> int:
+    """Move frozen Gemma-4 Per-Layer Embeddings (PLE) to CPU to save ~4.7 GB VRAM."""
+    moved = 0
+    for name, mod in model.named_modules():
+        if name.endswith("embed_tokens_per_layer"):
+            mod.requires_grad_(False)
+            mod.to("cpu")
+            orig_forward = mod.forward
+
+            def _cpu_ple_forward(
+                input_ids: torch.Tensor,
+                *,
+                _orig: Any = orig_forward,
+                _dev: torch.device = target_device,
+            ) -> torch.Tensor:
+                with torch.no_grad():
+                    return _orig(input_ids.to("cpu")).to(_dev, non_blocking=True)
+
+            mod.forward = _cpu_ple_forward  # type: ignore[method-assign]
+            moved += 1
+    return moved
+
+
 def _load_tokenizer(model_id_or_path: str) -> Any:
     try:
         tok = AutoTokenizer.from_pretrained(model_id_or_path, trust_remote_code=False)
@@ -293,6 +342,9 @@ def load_hf_model_and_adapter(
     if resolved_adapter is not None:
         from peft import PeftModel
 
+        strip_non_text_towers(model)
+        if load_in_4bit and dev.type == "cuda":
+            offload_per_layer_embeddings(model, dev)
         model = PeftModel.from_pretrained(model, resolved_adapter)
         if not load_in_4bit:
             model = model.to(dev)

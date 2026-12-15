@@ -61,14 +61,18 @@ def _build_grpo_task_pool(paths: Any, seed: int = 3030) -> list[GRPOTask]:
         for r in ans_rows[200:500]
     ]
 
-    # 60 Unanswerable + 60 Answerable SQuAD v2 (1:1 symmetric balance to prevent over-abstention)
+    def _neutral_id() -> str:
+        prefix = rng.choice(("d", "p", "w"))
+        return f"{prefix}{rng.randint(1000, 99999)}"
+
+    # 60 Unanswerable + 60 Answerable SQuAD v2 (1:1 symmetric, strictly neutral randomized doc_ids)
     for idx, r in enumerate(unans_rows[:60]):
         title = str(r["title"]).replace("_", " ").strip()
         ctx = str(r["context"]).strip()
-        docs = [{"doc_id": f"sq_u{idx:03d}", "title": title, "text": ctx}]
+        docs = [{"doc_id": _neutral_id(), "title": title, "text": ctx}]
         for j in range(4):
             dt, dc = pool_ctx[(idx * 4 + j) % len(pool_ctx)]
-            docs.append({"doc_id": f"sq_d{idx * 4 + j:04d}", "title": dt, "text": dc})
+            docs.append({"doc_id": _neutral_id(), "title": dt, "text": dc})
         rng.shuffle(docs)
         tasks.append(
             GRPOTask(
@@ -83,17 +87,17 @@ def _build_grpo_task_pool(paths: Any, seed: int = 3030) -> list[GRPOTask]:
         )
 
     for idx, r in enumerate(ans_rows[:60]):
-        tid = f"sq_a{idx:03d}"
+        tid = _neutral_id()
         title = str(r["title"]).replace("_", " ").strip()
         ctx = str(r["context"]).strip()
         docs = [{"doc_id": tid, "title": title, "text": ctx}]
         for j in range(4):
             dt, dc = pool_ctx[(idx * 4 + j + 100) % len(pool_ctx)]
-            docs.append({"doc_id": f"sq_ad{idx * 4 + j:04d}", "title": dt, "text": dc})
+            docs.append({"doc_id": _neutral_id(), "title": dt, "text": dc})
         rng.shuffle(docs)
         tasks.append(
             GRPOTask(
-                task_id=tid,
+                task_id=f"sq_a{idx:03d}",
                 category="rag_qa",
                 question=str(r["question"]).strip(),
                 expected_answer=str(r["answers"]["text"][0]).strip(),
@@ -146,22 +150,8 @@ def _build_grpo_task_pool(paths: Any, seed: int = 3030) -> list[GRPOTask]:
                         except json.JSONDecodeError:
                             pass
                 if res_docs and turns[-1]["role"] == "assistant" and turns[1]["role"] == "user":
-                    # Extract short entity/answer phrase from assistant or skip if too long
-                    ans_txt = str(turns[-1]["content"]).strip()
-                    m_cite = json.loads(json.dumps(res_docs[0]["doc_id"]))
-                    if len(ans_txt) <= 180 and m_cite:
-                        wiki_items.append(
-                            GRPOTask(
-                                task_id=f"wk1h_{len(wiki_items)}",
-                                category="rag_qa",
-                                question=str(turns[1]["content"]).strip(),
-                                expected_answer=res_docs[0]["title"],
-                                should_abstain=False,
-                                requires_tool=True,
-                                documents=tuple(res_docs[:5]),
-                                expected_doc_ids=tuple(d["doc_id"] for d in res_docs[:1]),
-                            )
-                        )
+                    # Use clean retrieval_1hop answers (exact gold substring) rather than page titles
+                    continue
             elif (
                 (src.startswith("dsl-") or src in {"calc_1step", "calc_2step", "calc_3step"})
                 and len(dsl_items) < 160

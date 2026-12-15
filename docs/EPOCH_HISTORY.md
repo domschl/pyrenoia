@@ -36,9 +36,12 @@ Epoch 2 starts from permissively licensed (`Apache-2.0` / `MIT`, ungated) compac
 2. **Stage 1.2 (Zero-Shot Sweep, `11` models):** Separated tool-format friction from reasoning/math capability across `Qwen3`, `Qwen3.5`, `SmolLM2/3`, `Gemma 4`, `Granite 4.2`, and `Phi-4-mini`.
 3. **Stage 1.3 (Standardized LoRA Bake-Off, `7` models):** Fine-tuned `7` candidates (`500` steps / `8,000` `v3` SFT examples); locked **`Qwen/Qwen3-4B-Instruct-2507`** (`100%` Gate 2 / DSL / Live Wiki, `90%` SQuAD EM, `80%` GSM8K), with `HuggingFaceTB/SmolLM3-3B` as the `< 4 GB` co-resident runner-up.
 4. **Stage 2 (Calibrated + `<|notes|>` Compaction SFT):** Trained `1,500` steps over `24,000` examples (`4,000` verifier-gated `<|notes|>` compaction traces), lifting compaction from `0% → 100% / 100%` (`0` hallucinated citations) while holding `100%` Gate 2, `91.7%` Wiki 1-hop, `90%` SQuAD EM, and `62%` GSM8K.
-5. **Stage 3a / 3b (On-Policy GRPO & Interleaved SFT+GRPO):**
-   - **Stage 3a** lifted `SQuAD Unans Abstain` (`12% → 80%`), `Chat Routing` (`25% → 100%`), `Wiki 2-hop` (`75% → 100%`), and `GSM8K` (`62% → 68%`), at the cost of over-abstaining on `Wiki 1-hop` (`50%`) and `SQuAD EM` (`64%`).
-   - **Stage 3b** added interleaved SFT replay (`sft_beta=0.25`) + 1:1 SQuAD balance, eliminating drift (`mean_kl=0.0073`, `Wiki 1-hop=83.3%`, `SQuAD EM=86%`, `Wiki Chat=100%`) while damping `SQuAD Unans` (`2%`).
+5. **Stage 3a–3d (On-Policy GRPO & Forensic Root-Cause Diagnosis):**
+   - **Stage 3a / 3b** proved dual-adapter KL-regularized GRPO + interleaved SFT replay (`src/pyrenoia/hf/grpo.py`), while exposing a bimodal abstention swing (`Stage 3a`: `80%` SQuAD Unans / `64%` EM; `Stage 3b/3c/3d`: `86–94%` EM / `0–2%` Unans).
+   - **Forensic Breakthrough:** Inspection of Stage 2.5/3 data revealed a synthetic **`doc_id` prefix shortcut** (`sqa_*` = answerable vs. `squ_*` = unanswerable) and missing general conversational chat anchors.
+6. **Stage 2.6 (Leak-Free SFT Breakthrough — Release Candidate):**
+   - Replaced leaky prefixes with neutral randomized `doc_id`s, varied abstention phrasings, and added `1,500` `HuggingFaceTB/smol-smoltalk` direct chat examples (`16,500` total, `1,050` steps from base `Qwen/Qwen3-4B-Instruct-2507`, `7.82 GB` VRAM).
+   - Cleared **12/14 `v1.0.0` gates simultaneously in SFT alone** with **`0` hallucinated citations across all 580 locked tasks**: **`100.0%` tool syntax**, **`100.0%` `pyrenoia-DSL` (`160/160`)**, **`88.0%` OOD SQuAD EM + `78.0%` OOD SQuAD Unans**, **`70.0%` OOD GSM8K**, **`100.0%` OOD & Wiki Chat**, **`100%/100%` `<|notes|>` Compaction**, **`87.5%` Wiki Multi-Hop+`calc`**, and **`100%` Gate 2 `syn/ret/cite/abstain`** (`94%` calc, `75%` Wiki 1-hop).
 
 ### Epoch 2 Documentation
 - **Active Plan & Tables:** [`plan/001_finetune_plan.md`](../plan/001_finetune_plan.md)

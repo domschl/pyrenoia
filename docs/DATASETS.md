@@ -112,8 +112,14 @@ Epoch 2 reuses the open-licensed Epoch 1 retrieval/DSL/QA foundations and adds t
   - `20,000` proportionally stratified examples from `v3` SFT.
   - `4,000` verifier-gated `<|notes|>` compaction traces (`stage2_compaction_distill` + `stage2_compaction_answer`), filtered for `0` hallucinated `doc_id`s.
 
-### 6.3 Stage 3a / 3b On-Policy GRPO Task Pools (`scripts/train_stage3_grpo.py`)
+### 6.3 Stage 3a–3d On-Policy GRPO Task Pools (`scripts/train_stage3_grpo.py`)
 - Strictly disjoint from all locked validation/test sets:
-  - `rajpurkar/squad_v2` `train` split (`60` answerable + `60` unanswerable in Stage 3b; `40`/`80` in Stage 3a).
+  - `rajpurkar/squad_v2` `train` split (neutral randomized `doc_id`s after the Stage 2.6 prefix-leak fix).
   - `36` direct conceptual chat prompts (`requires_tool=False`).
   - `40` `v3_wiki_1hop_multipart` retrieval tasks + `40` `dsl-*` / `calc_*` tasks from `v3` `train.jsonl`.
+
+### 6.4 Stage 2.6 Leak-Free Calibrated SFT (`sft_stage2_6/`: `16,500` train / `806` val)
+- Generated deterministically by [`scripts/prepare_stage2_6_sft.py`](../scripts/prepare_stage2_6_sft.py):
+  - **`rajpurkar/squad_v2` `train` (`3,000` answerable + `3,000` unanswerable):** Uses **neutral randomized `doc_id`s** (`doc_XXXX` / `ref_XXXX` / `src_XXXX`) so the model must read the retrieved evidence rather than memorizing `sqa_`/`squ_` prefixes, paired with varied abstention phrasings.
+  - **`HuggingFaceTB/smol-smoltalk` (Apache-2.0, `1,500` general chat turns):** Restores natural, no-tool general conversational routing without degrading tool-use precision.
+  - **Core `v3` + `<|notes|>` Compaction Mix (`9,000`):** Balanced `pyrenoia-DSL` (`bindings`/`pipelines`/`symbolic`/`logic`), `v3` grounded Wiki + `calc`, `GSM8K`/`word_math`, and verifier-gated `<|notes|>` compaction traces.

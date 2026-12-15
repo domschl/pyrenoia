@@ -171,6 +171,7 @@ class HFGRPOConfig:
     lr: float = 2e-5
     kl_beta: float = 0.04
     group_size: int = 4
+    grad_accum_tasks: int = 8
     max_steps: int = 160
     temperature: float = 0.7
     max_seq_len: int = 2048
@@ -241,6 +242,9 @@ def train_hf_lora_grpo(
     reward_hist: list[float] = []
     kl_hist: list[float] = []
     amp_enabled = dev.type == "cuda"
+    accum_tasks = max(1, cfg.grad_accum_tasks)
+    pending_updates = 0
+    optimizer.zero_grad(set_to_none=True)
 
     for step in range(cfg.max_steps):
         if cursor >= len(task_pool):
@@ -282,9 +286,8 @@ def train_hf_lora_grpo(
 
         advs = [(r - mean_r) / (std_r + 1e-4) for r in rewards]
 
-        # 2. Policy gradient + KL update
+        # 2. Policy gradient + KL gradient accumulation across accum_tasks prompts
         peft_model.config.use_cache = False
-        optimizer.zero_grad(set_to_none=True)
         step_kls: list[float] = []
 
         for tr, adv in zip(traces, advs, strict=True):
@@ -312,11 +315,12 @@ def train_hf_lora_grpo(
                 diff = (ref_logps - pol_logps).clamp(-10.0, 10.0)
                 kl = (torch.exp(diff) - diff - 1.0).clamp(0.0, 10.0)
                 loss_tok = -(adv * pol_logps - cfg.kl_beta * kl)
-                loss = loss_tok[mask].mean() / cfg.group_size
+                loss = loss_tok[mask].mean() / (cfg.group_size * accum_tasks)
 
             loss.backward()
             step_kls.append(float(kl[mask].mean().item()))
 
+        pending_updates += 1
         # Interleaved SFT replay anchor to prevent policy drift on DSL / 1-hop / compaction
         if sft_ds is not None and sft_indices and (step + 1) % max(1, cfg.sft_every) == 0:
             if sft_cursor >= len(sft_indices):
@@ -331,10 +335,13 @@ def train_hf_lora_grpo(
                     input_ids=torch.tensor([s_ids], dtype=torch.long, device=dev),
                     labels=torch.tensor([s_lbls], dtype=torch.long, device=dev),
                 )
-                (cfg.sft_beta * s_out.loss).backward()
+                (cfg.sft_beta * s_out.loss / accum_tasks).backward()
 
-        torch.nn.utils.clip_grad_norm_(trainable_params, 1.0)
-        optimizer.step()
+        if pending_updates >= accum_tasks or step == cfg.max_steps - 1:
+            torch.nn.utils.clip_grad_norm_(trainable_params, 1.0)
+            optimizer.step()
+            optimizer.zero_grad(set_to_none=True)
+            pending_updates = 0
         if step_kls:
             kl_hist.append(sum(step_kls) / len(step_kls))
 

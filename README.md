@@ -18,9 +18,9 @@
 ## Active Roadmap
 - **[Plan 001 — Open-Weights Cognitive Core (`plan/001_finetune_plan.md`)](plan/001_finetune_plan.md):**
   - **Stage 1 (Done):** Unified HF/PEFT adapter + 11-model zero-shot sweep + 7-model LoRA bake-off; locked **`Qwen/Qwen3-4B-Instruct-2507`** (`100%` Gate 2 / DSL / Live Wiki, `90%` SQuAD EM, `80%` GSM8K).
-  - **Stage 2 (Done):** Calibrated multi-turn & `<|notes|>` compaction SFT on `Qwen/Qwen3-4B-Instruct-2507` (`100%` Gate 2, `100%/100%` compaction, `91.7%` Wiki 1-hop, `90%` SQuAD EM, `62%` GSM8K).
-  - **Stage 3 (Review):** On-policy verifiable GRPO (`Stage 3a`: `80%` SQuAD unans, `100%` chat, `100%` Wiki 2-hop; `Stage 3b` with interleaved SFT: `83.3%` Wiki 1-hop, `86%` SQuAD EM, `100%` Wiki chat); reviewing gate-polish options before Stage 4.
-  - **Stage 4:** Merged local deployment (`GGUF` / BF16) in `pyrenoia chat` clearing the `v1.0.0` release gate.
+  - **Stage 2 / 2.6 (Done):** Leak-free calibrated multi-turn, `<|notes|>` compaction & `smol-smoltalk` SFT on `Qwen/Qwen3-4B-Instruct-2507` (`100%` tool syntax & `0` hallucinated cites across 580 tasks; `100%` `pyrenoia-DSL`, `88%` SQuAD EM + `78%` SQuAD Unans, `70%` GSM8K, `100%` Chat/Compaction/Wiki Abstain, `87.5%` Wiki 2-hop+`calc`).
+  - **Stage 3 (Done — Diagnostic):** On-policy verifiable GRPO (`Stages 3a–3d`, dual-adapter KL + interleaved SFT replay) exposed and led to fixing the `doc_id` prefix shortcut (`sqa_`/`squ_`) resolved in Stage 2.6.
+  - **Stage 4 (In Progress):** Merged BF16 + `GGUF` (`Q4_K_M` / `Q8_0`) local deployment in `pyrenoia chat` verifying `< 6 GB` co-resident footprint.
 
 ## Quickstart
 

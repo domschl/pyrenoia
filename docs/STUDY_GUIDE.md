@@ -287,9 +287,9 @@ In Epoch 1, we reserved 32 special token IDs (`<|think|>`, `<|call|>`, `<|result
 ### `<|notes|>` Context Compaction
 When multi-hop retrieval overflows a small KV-cache budget, the harness triggers a learned compaction step (`compact_messages_with_agent`), compressing verbose `<|result|>` passages into a `<|notes|>...<|/notes|>` block while retaining every `doc_id` citation. Stage 2 SFT trains both **distillation** (`<|result|> → <|notes|>`) and **post-compaction reasoning** (`<|notes|> → answer`), lifting compaction accuracy from `0% → 100%` (`0` hallucinated cites).
 
-### Dual-Adapter GRPO + Interleaved SFT Replay
-Loading both the trainable `"default"` adapter and a frozen Stage 2 `"ref"` adapter onto the **same** 4-bit base model enables exact KL-regularized GRPO (`Schulman k3`) with zero extra base VRAM (`6.6–7.0 GB`). Our Stage 3a vs. 3b experiments revealed a fundamental RLVR trade-off:
-- **Unbalanced GRPO (`Stage 3a`, 2:1 unanswerable:answerable):** Lifted `SQuAD Unans` (`12% → 80%`) and `Chat` (`25% → 100%`), but induced over-abstention on `Wiki 1-hop` (`91.7% → 50%`).
-- **Interleaved SFT Replay (`Stage 3b`, `sft_beta=0.25`):** Cut KL drift `4×` (`0.0286 → 0.0073`), preserving `Wiki 1-hop` (`83.3%`) and `SQuAD EM` (`86%`), while damping the unanswerable-abstention signal (`2%`). Tuning that balance (`sft_beta`, unanswerable ratio, and DSL replay) is the key lever for clearing all `v1.0.0` release gates simultaneously.
+### Dual-Adapter GRPO, Interleaved SFT, & The `doc_id` Shortcut Lesson
+Loading both the trainable `"default"` adapter and a frozen Stage 2 `"ref"` adapter onto the **same** 4-bit base model enables exact KL-regularized GRPO (`Schulman k3`) with zero extra base VRAM (`6.6–7.0 GB`). Our Stage 3a–3d and Stage 2.6 experiments exposed a classic post-training trap:
+- **Shortcut / Prefix Leakage (`Stage 2.5 → 3d`):** Synthetic `doc_id` prefixes (`sqa_*` for answerable vs. `squ_*` for unanswerable) let LoRA memorize the ID tag instead of reading context, causing bimodal abstention collapse (`0%` or `100%`) whenever OOD `doc_id`s lacked those prefixes — and leaving GRPO with zero rollout variance (`std_r == 0`, `mean_kl=0.0001`).
+- **Clean Data Beats Aggressive RL (`Stage 2.6`):** Replacing leaky prefixes with neutral randomized IDs (`doc_XXXX` / `ref_XXXX`), varying abstention wording, and mixing `1,500` `smol-smoltalk` general-chat examples unlocked **`88%` OOD SQuAD EM + `78%` Unans Abstain + `100%` DSL + `70%` GSM8K + `100%` Chat/Compaction** in clean SFT alone (`0` hallucinated citations across 580 tasks).
 
 - **Further Study:** Shao et al. (2024) *DeepSeekMath* (`arXiv:2402.03300`); Packer et al. (2023) *MemGPT* (`arXiv:2310.08560`).

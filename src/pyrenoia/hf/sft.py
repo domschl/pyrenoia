@@ -202,6 +202,7 @@ class HFLoRASFTConfig:
     max_val_examples: int = 256
     max_seq_len: int = 2048
     seed: int = 42
+    init_adapter_dir: Path | None = None
 
 
 def train_hf_lora_sft(cfg: HFLoRASFTConfig, *, device: torch.device | None = None) -> dict[str, Any]:
@@ -235,7 +236,12 @@ def train_hf_lora_sft(cfg: HFLoRASFTConfig, *, device: torch.device | None = Non
     if hasattr(adapter.model, "enable_input_require_grads"):
         adapter.model.enable_input_require_grads()
 
-    apply_text_lora(adapter, r=cfg.lora_r, alpha=cfg.lora_alpha, dropout=cfg.lora_dropout)
+    if cfg.init_adapter_dir is not None:
+        from peft import PeftModel
+
+        adapter.model = PeftModel.from_pretrained(adapter.model, str(cfg.init_adapter_dir), is_trainable=True)
+    else:
+        apply_text_lora(adapter, r=cfg.lora_r, alpha=cfg.lora_alpha, dropout=cfg.lora_dropout)
     adapter.model.config.use_cache = False
 
     train_ds = ChatSFTDataset(

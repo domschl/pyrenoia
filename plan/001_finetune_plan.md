@@ -101,6 +101,12 @@ Using self-contained deterministic verification and local open-weights synthesis
 3. **Sharpen No-Tool Direct Chat (`0% → ≥90%`):** Give clear boundary examples so conceptual questions (`stack vs. queue`, `recursion`, `hash table`, `binary search`) answer cleanly from the pretrained world model without unnecessary `search(...)` calls.
 4. **Harness-Native Multi-Turn & `<|notes|>` Compaction Traces:** Train on query-reformulation, empty/noisy-hit recovery, and verifier-checked `<|notes|>` compaction (`0` dropped or hallucinated `doc_id`s).
 5. **Conceptual Sanity Audit:** Verify on free-prose prompts and `direct_chat` that the fine-tuned model retains the base model's conceptual accuracy with zero confabulation.
+- **Stage 2 Results (`Qwen/Qwen3-4B-Instruct-2507`, `1,500` steps / `24,000` examples including `4,000` `<|notes|>` compaction traces, `val_loss=0.1245`, `7.88 GB` peak VRAM, `runs/eval/stage2_qwen3_4b_sft_report.json`):**
+  - **Full Gate 2 (`220` tasks):** `100% / 100% / 100% / 100% / 100%` (`0` hallucinated citations).
+  - **Live Wiki (`40` tasks, `209k` KB):** `syntax=100%`, `1-hop=91.7%`, `2-hop+calc=75.0%`, `cite=100%` (`0` hallucinated), `word_math=100%`, `abstain=100%`, `direct_chat=75.0%`.
+  - **Compaction Probe (`6` tasks):** `100%` answer / `100%` citation retention (`0` hallucinated).
+  - **Full `pyrenoia-DSL` (`160` tasks):** `88.1%` (`141/160`), `100%` syntax.
+  - **Full OOD (`154` tasks):** `SQuAD EM=90.0%` (`cite=94%`, `0` halluc), `GSM8K EM=62.0%` (`99.3%` syntax), `SQuAD Unans Abstain=12.0%`, `OOD Chat Routing=25.0%`.
 
 ---
 
@@ -145,6 +151,6 @@ Merge the winning LoRA adapter back into base weights and export `GGUF` (`Q4_K_M
 | **Stage 1.1** | **HF / PEFT Adapter (`src/pyrenoia/hf/`) & Lean Harness (`src/pyrenoia/harness/`):** Unified `.generate()` / chat-template adapter, tool dispatcher, pluggable retrieval/source contract, and `<|notes|>` compaction hook wired into `eval_*.py` and `pyrenoia chat`. | **DONE** |
 | **Stage 1.2** | **Zero-Shot Suitability Sweep:** Scored all `11` Apache-2.0/MIT candidates zero-shot on all 4 suites + compaction probe (`runs/eval/stage1_2_zeroshot_summary.json`). | **DONE** |
 | **Stage 1.3** | **Standardized LoRA Bake-Off:** Fine-tuned `7` candidates across all families (`runs/eval/stage1_3_bakeoff_summary.json`); locked **`Qwen/Qwen3-4B-Instruct-2507`** as the winning base model. | **DONE** |
-| **Stage 2** | **Calibrated Multi-Turn & Compaction SFT (`Qwen/Qwen3-4B-Instruct-2507`):** Add verifier-gated `<|notes|>` compaction traces + calibrated `v3` SFT; verify zero free-prose confabulation and full locked evals. | **NEXT** |
-| **Stage 3** | **On-Policy GRPO / RLVR (LoRA in Harness):** Verifiable reward polish over live Wiki, compaction fidelity, DSL, math, and abstention traps. | **PLANNED** |
+| **Stage 2** | **Calibrated Multi-Turn & Compaction SFT (`Qwen/Qwen3-4B-Instruct-2507`):** Trained `1,500` steps (`24,000` examples + `4,000` `<|notes|>` compaction traces); cleared Gate 2 (`100%`), Live Wiki (`91.7%` 1-hop, `75%` 2-hop, `100%` math/abstain), Compaction (`100%/100%`), GSM8K (`62%`), and SQuAD EM (`90%`). | **DONE** |
+| **Stage 3** | **On-Policy GRPO / RLVR (LoRA in Harness):** Verifiable reward polish targeting `SQuAD v2` unanswerable abstention (`12% → ≥70%`), direct no-tool chat routing (`25%/75% → ≥90%`), `pyrenoia-DSL` (`88.1% → ≥98%`), live Wiki, and compaction fidelity. | **NEXT** |
 | **Stage 4** | **Merge, Quantize (`GGUF`), & `v1.0.0` Gate:** Verify `< 4–6 GB` always-on footprint, clear all release thresholds, and ship `pyrenoia chat`. | **GATE** |

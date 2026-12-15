@@ -18,8 +18,8 @@
 ## Active Roadmap
 - **[Plan 001 — Open-Weights Cognitive Core (`plan/001_finetune_plan.md`)](plan/001_finetune_plan.md):**
   - **Stage 1 (Done):** Unified HF/PEFT adapter + 11-model zero-shot sweep + 7-model LoRA bake-off; locked **`Qwen/Qwen3-4B-Instruct-2507`** (`100%` Gate 2 / DSL / Live Wiki, `90%` SQuAD EM, `80%` GSM8K).
-  - **Stage 2 (Next):** Calibrated multi-turn & `<|notes|>` compaction SFT on `Qwen/Qwen3-4B-Instruct-2507`.
-  - **Stage 3:** On-policy verifiable GRPO / RLVR over live retrieval, math, and abstention traps.
+  - **Stage 2 (Done):** Calibrated multi-turn & `<|notes|>` compaction SFT on `Qwen/Qwen3-4B-Instruct-2507` (`100%` Gate 2, `100%/100%` compaction, `91.7%` Wiki 1-hop, `90%` SQuAD EM, `62%` GSM8K).
+  - **Stage 3 (Next):** On-policy verifiable GRPO / RLVR over `SQuAD v2` abstention, direct chat routing, `pyrenoia-DSL`, and live retrieval.
   - **Stage 4:** Merged local deployment (`GGUF` / BF16) in `pyrenoia chat` clearing the `v1.0.0` release gate.
 
 ## Quickstart

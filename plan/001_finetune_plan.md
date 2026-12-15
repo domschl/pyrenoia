@@ -138,6 +138,7 @@ Adapt `src/pyrenoia/train/grpo.py` for PEFT LoRA adapters (`kl_beta` anchored to
 - **Stage 2.5 SFT + Stage 3c GRPO (`Qwen/Qwen3-4B-Instruct-2507`):**
   - **Stage 2.5 SFT (`runs/stage2_5_qwen3_4b_sft`, `500` steps, `8,000` SQuAD+DSL+Compaction examples):** Lifted **`pyrenoia-DSL` to `100.0%` (`160/160`)**, **`SQuAD v2` Unanswerable to `100.0%`**, and held **`Compaction` at `100%/100%`**, **`GSM8K` at `64.0%`**, **`Gate 2` at `96.7–100%`** (`0` halluc), though `SQuAD Ans EM` dipped to `16.0%`.
   - **Stage 3c GRPO (`runs/stage3c_qwen3_4b_grpo`, `120` steps, `sft_beta=0.05`):** Held **`pyrenoia-DSL` at `100.0%` (`160/160`)**, **`SQuAD Ans EM` at `92.0%`** (`98%` cite, `0` halluc), **`Wiki 1-Hop` at `91.7%`**, **`Wiki Direct Chat` at `100.0%`**, **`GSM8K` at `64.0%`**, and **`Compaction` at `100%/100%`**, while `abstain` flipped to `0.0%` (`100` `rag_qa` vs `60` `abstain` in the GRPO pool). Linear LoRA interpolation (`add_weighted_adapter`) snapped to the answering basin (`80–93%` SQuAD Ans, `0–7%` Unans).
+  - **Stage 3d GRPO (`runs/stage3d_qwen3_4b_grpo`, `100` steps from `stage3c`, `kl_beta=0.06`):** `mean_kl=0.0001` because `stage3c` had zero variance on `abstain` rollouts (`std_r == 0`, skipped by GRPO); held **`100.0%` DSL (`160/160`)**, **`94.0%` SQuAD EM (`98%` cite)**, **`83.3%` Wiki 1-hop**, **`100.0%` Wiki Chat**, **`60.0%` GSM8K**, and **`100%/100%` Compaction**, with `0.0%` SQuAD Unans.
 
 ---
 

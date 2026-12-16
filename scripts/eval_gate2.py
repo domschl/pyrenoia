@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Evaluate a coregrad checkpoint on the locked Gate 2 Cognitive Core suite."""
+"""Evaluate a pyrenoia checkpoint on the locked Gate 2 Cognitive Core suite."""
 
 from __future__ import annotations
 
@@ -10,17 +10,16 @@ from pathlib import Path
 import torch
 
 from pyrenoia.config import load_local_paths
-from pyrenoia.eval.gate2 import evaluate_gate2
+from pyrenoia.eval import evaluate_gate2, resolve_gate2_eval_path
 from pyrenoia.harness import load_any_model
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Run Gate 2 tool-use & grounded retrieval evaluation.")
-    parser.add_argument("--checkpoint", type=str, required=True, help="Path to .pt checkpoint or HF model ID/dir")
+    parser.add_argument("--checkpoint", type=str, required=True, help="Path to .gguf, llama-server URL, or HF model ID/dir")
     parser.add_argument("--adapter", type=Path, default=None, help="Optional PEFT LoRA adapter directory")
     parser.add_argument("--4bit", dest="load_in_4bit", action="store_true", help="Load HF model in 4-bit NF4")
     parser.add_argument("--eval-tasks", type=Path, default=None)
-    parser.add_argument("--tokenizer", type=Path, default=None)
     parser.add_argument("--no-tools", action="store_true", help="Disable tools for baseline ablation")
     parser.add_argument("--one-shot", action="store_true", help="Append 1-shot format example to system prompt")
     parser.add_argument("--compact-tokens", type=int, default=None, help="Trigger <|notes|> compaction above N tokens")
@@ -29,14 +28,12 @@ def main() -> int:
     args = parser.parse_args()
 
     paths = load_local_paths()
-    tok_path = args.tokenizer or (paths.data_dir / "tokenizer" / "tokenizer.json")
-    eval_path = args.eval_tasks or (paths.data_dir / "phase3" / "eval_tasks.json")
+    eval_path = args.eval_tasks or resolve_gate2_eval_path(paths.data_dir)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
     model, tokenizer, _ = load_any_model(
         args.checkpoint,
         device=device,
-        tokenizer_path=tok_path,
         adapter_path=args.adapter,
         load_in_4bit=args.load_in_4bit,
     )

@@ -37,7 +37,7 @@ dependencies = [
 [project.urls]
 Homepage = "https://github.com/domschl/pyrenoia"
 Repository = "https://github.com/domschl/pyrenoia"
-Documentation = "https://github.com/domschl/pyrenoia/blob/main/docs/ARCHITECTURE.md"
+Documentation = "https://github.com/domschl/pyrenoia/blob/main/docs/STUDY_GUIDE.md"
 
 [project.scripts]
 pyrenoia = "pyrenoia.app.main:main"

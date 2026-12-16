@@ -1,4 +1,4 @@
-"""Rich-powered terminal renderer for coregrad research client (thinking, pyrenoia-DSL, retrieval & citations)."""
+"""Rich-powered terminal renderer for pyrenoia research client (thinking, pyrenoia-DSL, retrieval & citations)."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-from pyrenoia.tokenizer.special_tokens import (
+from pyrenoia.tools.protocol import (
     CALL_END,
     CALL_START,
     CITE_END,
@@ -121,7 +121,7 @@ def _format_tool_result_lines(result_text: str) -> list[str]:
 
 
 class ResearchTUI:
-    """Rich terminal UI (with automatic plain-text fallback) for the coregrad research client."""
+    """Rich terminal UI (with automatic plain-text fallback) for the pyrenoia research client."""
 
     def __init__(self, *, plain: bool = False, console: Any | None = None) -> None:
         self.use_rich = (not plain) and _HAS_RICH
@@ -132,18 +132,18 @@ class ResearchTUI:
         *,
         model_name: str,
         params_m: float,
-        is_byte: bool,
+        backend: str = "llama_server",
         device: str,
         mode_tag: str,
         index_tag: str,
     ) -> None:
         if not self.use_rich:
             print(
-                f"coregrad research client | {model_name} ({params_m:.1f}M, "
-                f"{'UTF-8 Byte' if is_byte else 'BPE'}) on {device} | mode={mode_tag} | index={index_tag}"
+                f"pyrenoia research client | {model_name} ({params_m:.1f}M, {backend}) "
+                f"on {device} | mode={mode_tag} | index={index_tag}"
             )
             print(
-                "Type a question in any supported language, or /help for commands "
+                "Type a question, or /help for commands "
                 "(/think, /trace, /sources, /search, /docs, /calc, /examples, /quit)."
             )
             return
@@ -151,13 +151,13 @@ class ResearchTUI:
         grid = Table.grid(padding=(0, 2))
         grid.add_column(style="bold cyan")
         grid.add_column()
-        grid.add_row("Model", f"[bold]{model_name}[/bold]  ({params_m:.1f}M, {'UTF-8 Byte' if is_byte else 'BPE'}) on [green]{device}[/green]")
+        grid.add_row("Model", f"[bold]{model_name}[/bold]  ({params_m:.1f}M, {backend}) on [green]{device}[/green]")
         grid.add_row("Mode", f"{mode_tag}   |   [bold]Index:[/bold] {index_tag}")
         grid.add_row(
             "Commands",
             "[dim]/think  /trace  /sources  /search <q>  /docs [f]  /calc <dsl>  /examples  /help  /quit[/dim]",
         )
-        self.console.print(Panel(grid, title="[bold white]pyrenoia Multilingual Research Client[/bold white]", border_style="cyan"))
+        self.console.print(Panel(grid, title="[bold white]pyrenoia Research Client[/bold white]", border_style="cyan"))
 
     def print_info(self, message: str, *, style: str = "dim") -> None:
         if not self.use_rich:

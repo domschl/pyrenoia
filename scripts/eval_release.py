@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stage 4: Measure co-resident VRAM/RAM/tok/s and evaluate exported GGUFs on all 580 locked tasks."""
+"""Measure co-resident VRAM/RAM/tok/s and evaluate exported GGUFs on all 580 locked tasks."""
 
 from __future__ import annotations
 
@@ -18,12 +18,18 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(ROOT / "scripts"))
 
-import eval_gate2
 import eval_ood
-import sweep_stage1_zeroshot as sweep
-import train_stage2_sft as stage2
+import eval_real_research
 
 from pyrenoia.config import load_local_paths
+from pyrenoia.eval import (
+    evaluate_gate2,
+    resolve_dsl_eval_path,
+    resolve_gate2_eval_path,
+    run_compaction_probe,
+    run_dsl_suite,
+    run_real_research_suite,
+)
 from pyrenoia.hf import LlamaServerAdapter
 from pyrenoia.tools import EmbeddingGemma2Embedder, HybridMarkdownIndex
 
@@ -110,7 +116,7 @@ def evaluate_gguf_target(
     paths = load_local_paths()
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
-    print(f"\n================ Stage 4 Verify: {label} ({gguf_path.name}) ================", flush=True)
+    print(f"\n================ Release Verify: {label} ({gguf_path.name}) ================", flush=True)
     adapter = LlamaServerAdapter(
         gguf_path,
         max_seq_len=ctx_size,
@@ -125,11 +131,9 @@ def evaluate_gguf_target(
             flush=True,
         )
 
-        # Open EmbeddingGemma 2 + 209k Simple Wikipedia index co-resident with llama-server
         index_dir = paths.data_dir / "index" / "simple_wiki_leads"
         embedder = None if bm25_only else EmbeddingGemma2Embedder(mrl_dim=256)
         wiki_idx = HybridMarkdownIndex(index_dir, embedder=embedder)
-        # Trigger one real hybrid query so EmbeddingGemma 2 weights + KV + FTS5 are all live
         _ = wiki_idx.search("Albert Einstein relativity", k=3)
         if torch.cuda.is_available():
             torch.cuda.synchronize()
@@ -168,11 +172,12 @@ def evaluate_gguf_target(
 
         t_eval = time.perf_counter()
         print(f"[eval] Running Live Wiki (40 tasks, 209k KB) on {label}...", flush=True)
-        wiki_res = sweep._run_real_research_subset(
+        wiki_res = run_real_research_suite(
             adapter,
             None,
             wiki_idx,
-            list(sweep.eval_real_research.TASKS),
+            list(eval_real_research.TASKS),
+            eval_real_research._check_answer_match,
             device,
             one_shot=False,
         )
@@ -183,18 +188,19 @@ def evaluate_gguf_target(
             torch.cuda.empty_cache()
 
         print(f"[eval] Running Full Gate 2 (220 tasks) on {label}...", flush=True)
-        g2 = eval_gate2.evaluate_gate2(
+        g2 = evaluate_gate2(
             adapter,
             None,
-            paths.data_dir / "phase3" / "eval_tasks.json",
+            resolve_gate2_eval_path(paths.data_dir),
             device,
             one_shot_example=False,
         )
         print(f"[eval] Running Full pyrenoia-DSL (160 tasks) on {label}...", flush=True)
-        dsl_all = json.loads((paths.data_dir / "phase5" / "dsl_eval_tasks.json").read_text(encoding="utf-8"))["tasks"]
-        dsl_res = sweep._run_dsl_subset(adapter, None, dsl_all, device, one_shot=False)
+        dsl_all = json.loads(resolve_dsl_eval_path(paths.data_dir).read_text(encoding="utf-8"))["tasks"]
+        dsl_res = run_dsl_suite(adapter, None, dsl_all, device, one_shot=False)
 
         print(f"[eval] Running Full OOD (154 tasks: SQuAD v2 + GSM8K + Chat) on {label}...", flush=True)
+        assert paths.hf_cache_dir is not None
         ood_res = eval_ood.evaluate_ood(
             adapter,
             None,
@@ -207,7 +213,7 @@ def evaluate_gguf_target(
         )
 
         print(f"[eval] Running Compaction Probe (6 tasks) on {label}...", flush=True)
-        compact_res = stage2._run_expanded_compaction_probe(adapter, None, device)
+        compact_res = run_compaction_probe(adapter, None, device)
 
         result["eval_elapsed_s"] = round(time.perf_counter() - t_eval, 1)
         result["gate2"] = {
@@ -232,7 +238,7 @@ def evaluate_gguf_target(
 def main() -> int:
     paths = load_local_paths()
     release_dir = paths.runs_dir / "release_v1_0_0"
-    parser = argparse.ArgumentParser(description="Stage 4 release footprint + 580-task GGUF verification.")
+    parser = argparse.ArgumentParser(description="Release footprint + 580-task GGUF verification.")
     parser.add_argument(
         "--targets",
         nargs="+",
@@ -248,7 +254,7 @@ def main() -> int:
     parser.add_argument(
         "--out",
         type=Path,
-        default=paths.runs_dir / "eval" / "stage4_release_report.json",
+        default=paths.runs_dir / "eval" / "release_report.json",
     )
     args = parser.parse_args()
 
@@ -269,7 +275,7 @@ def main() -> int:
 
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(results, indent=2) + "\n", encoding="utf-8")
-    print(f"\nSaved Stage 4 release report -> {args.out}", flush=True)
+    print(f"\nSaved release report -> {args.out}", flush=True)
     print(json.dumps(results, indent=2), flush=True)
     return 0
 

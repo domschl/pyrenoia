@@ -1,85 +1,103 @@
-"""Unit tests for Stage 2.4 GRPO verifiable process + outcome rewards."""
+"""Unit tests for PEFT/HF GRPO verifiable process + outcome rewards and trace reconstruction."""
 
 from __future__ import annotations
 
+from pyrenoia.hf.grpo import GRPOTask, _trace_to_turns, score_grpo_task
 from pyrenoia.tools.rollout import RolloutTrace
-from pyrenoia.train.grpo import _EnvTask, score_research_reward
 
 
-def test_grpo_process_rewards_for_doc_calc_and_word_math() -> None:
-    doc_calc_task = _EnvTask(
-        category="doc_calc_1",
-        question="How old was person X?",
-        expected_answers=("65",),
-        expected_doc_ids=("d001",),
-        should_abstain=False,
+def test_grpo_rag_qa_citation_and_hallucination_penalties() -> None:
+    task = GRPOTask(
+        task_id="rag_1",
+        category="rag_qa",
+        question="In what year was Marie Curie born?",
+        expected_answer="1867",
+        expected_doc_ids=("d1001",),
         requires_tool=True,
-        documents=(),
-        required_tools=("search", "calc"),
     )
     good = RolloutTrace(
-        question=doc_calc_task.question,
+        question=task.question,
         rendered_text="",
         full_ids=[],
         assistant_mask=[],
-        final_answer="They lived 65 years <|cite|>d001<|/cite|>.",
-        tool_calls_raw=['search(query="person X", k=3)', 'calc(expr="1900 - 1835")'],
-        tool_calls_valid=2,
-        tool_calls_total=2,
-        retrieved_doc_ids={"d001"},
-        cited_doc_ids=["d001"],
-    )
-    stopped_after_search = RolloutTrace(
-        question=doc_calc_task.question,
-        rendered_text="",
-        full_ids=[],
-        assistant_mask=[],
-        final_answer="Born 1835, died 1900 <|cite|>d001<|/cite|>.",
-        tool_calls_raw=['search(query="person X", k=3)'],
+        final_answer="Marie Curie was born in 1867 <|cite|>d1001<|/cite|>.",
+        tool_calls_raw=['search(query="Marie Curie born", k=3)'],
         tool_calls_valid=1,
         tool_calls_total=1,
-        retrieved_doc_ids={"d001"},
-        cited_doc_ids=["d001"],
+        retrieved_doc_ids={"d1001"},
+        cited_doc_ids=["d1001"],
     )
-    assert score_research_reward(good, doc_calc_task) > score_research_reward(
-        stopped_after_search, doc_calc_task
+    halluc = RolloutTrace(
+        question=task.question,
+        rendered_text="",
+        full_ids=[],
+        assistant_mask=[],
+        final_answer="Marie Curie was born in 1867 <|cite|>d9999<|/cite|>.",
+        tool_calls_raw=['search(query="Marie Curie born", k=3)'],
+        tool_calls_valid=1,
+        tool_calls_total=1,
+        retrieved_doc_ids={"d1001"},
+        cited_doc_ids=["d9999"],
     )
+    assert score_grpo_task(good, task) > 1.5
+    assert score_grpo_task(good, task) > score_grpo_task(halluc, task)
 
-    word_math_task = _EnvTask(
-        category="doc_calc_3",
-        question="A train travels 240 km in 2.5 hours.",
-        expected_answers=("96",),
-        expected_doc_ids=(),
-        should_abstain=False,
+
+def test_grpo_dsl_and_math_rewards() -> None:
+    dsl_task = GRPOTask(
+        task_id="dsl_1",
+        category="dsl",
+        question="Compute 12 * 15.",
+        expected_answer="180",
         requires_tool=True,
-        documents=(),
-        required_tools=("calc",),
-        forbidden_tools=("search",),
     )
-    calc_trace = RolloutTrace(
-        question=word_math_task.question,
+    good = RolloutTrace(
+        question=dsl_task.question,
         rendered_text="",
         full_ids=[],
         assistant_mask=[],
-        final_answer="The speed is 96 km/h.",
-        tool_calls_raw=['calc(expr="240 / 2.5")'],
+        final_answer="180",
+        tool_calls_raw=['calc(expr="12 * 15")'],
         tool_calls_valid=1,
         tool_calls_total=1,
         retrieved_doc_ids=set(),
         cited_doc_ids=[],
     )
-    wrong_search_trace = RolloutTrace(
-        question=word_math_task.question,
+    wrong = RolloutTrace(
+        question=dsl_task.question,
         rendered_text="",
         full_ids=[],
         assistant_mask=[],
-        final_answer="I could not find that in the documents.",
-        tool_calls_raw=['search(query="train 240 km", k=3)'],
+        final_answer="170",
+        tool_calls_raw=['calc(expr="12 * 15")'],
         tool_calls_valid=1,
         tool_calls_total=1,
         retrieved_doc_ids=set(),
         cited_doc_ids=[],
     )
-    assert score_research_reward(calc_trace, word_math_task) > score_research_reward(
-        wrong_search_trace, word_math_task
+    assert score_grpo_task(good, dsl_task) > score_grpo_task(wrong, dsl_task)
+
+
+def test_trace_to_turns_roundtrip() -> None:
+    tr = RolloutTrace(
+        question="What is 2+2?",
+        full_ids=[],
+        assistant_mask=[],
+        rendered_text=(
+            'System: sys\nUser: What is 2+2?\n'
+            'Assistant: <|think|>Compute.<|/think|><|call|>calc(expr="2+2")<|/call|>\n'
+            'Result: <|result|>4<|/result|>\n'
+            'Assistant: 4'
+        ),
+        final_answer="4",
+        tool_calls_raw=['calc(expr="2+2")'],
+        tool_calls_valid=1,
+        tool_calls_total=1,
+        retrieved_doc_ids=set(),
+        cited_doc_ids=[],
     )
+    turns = _trace_to_turns(tr, "sys")
+    assert [t["role"] for t in turns] == ["system", "user", "think", "call", "result", "assistant"]
+    assert turns[3]["content"] == 'calc(expr="2+2")'
+    assert turns[4]["content"] == "4"
+    assert turns[5]["content"] == "4"

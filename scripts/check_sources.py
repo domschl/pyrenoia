@@ -12,12 +12,12 @@ def main() -> int:
 
     if paths.hf_cache_dir is None or not paths.hf_cache_dir.exists():
         print("HF cache directory is not configured or does not exist.")
-        print("Set COREGRAD_HF_CACHE or create configs/sources.local.yaml.")
+        print("Set PYRENOIA_HF_CACHE or create configs/sources.local.yaml.")
         return 1
 
     print(f"Checking public dataset manifest against configured HF cache ({paths.hf_cache_dir.name}/):")
     total_bytes = 0
-    for section in ("pretrain", "tools_and_sft"):
+    for section in ("tools_and_sft",):
         print(f"\n[{section}]")
         for name, spec in manifest.get(section, {}).items():
             repo_dir = paths.hf_cache_dir / spec["repo"]

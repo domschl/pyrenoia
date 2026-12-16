@@ -1,4 +1,4 @@
-"""Unified tool execution dispatcher for coregrad's 4 cognitive primitives."""
+"""Unified tool execution dispatcher for pyrenoia's 4 cognitive primitives."""
 
 from __future__ import annotations
 

@@ -1,21 +1,25 @@
-from pyrenoia.eval.bpb import DomainBPBResult, evaluate_validation_bpb, summarize_bpb
-from pyrenoia.eval.probes import (
-    COMPLETION_PROBES,
-    GRAMMAR_MINIMAL_PAIRS,
-    QUALITATIVE_PROMPTS,
-    evaluate_completion_probes,
-    evaluate_grammar_pairs,
-    run_qualitative_suite,
+from pyrenoia.eval.gate2 import evaluate_gate2
+from pyrenoia.eval.suite import (
+    build_locked_dsl_eval_tasks,
+    build_locked_gate2_eval_tasks,
+    dsl_answer_matches,
+    measure_throughput,
+    resolve_dsl_eval_path,
+    resolve_gate2_eval_path,
+    run_compaction_probe,
+    run_dsl_suite,
+    run_real_research_suite,
 )
 
 __all__ = [
-    "COMPLETION_PROBES",
-    "GRAMMAR_MINIMAL_PAIRS",
-    "QUALITATIVE_PROMPTS",
-    "DomainBPBResult",
-    "evaluate_completion_probes",
-    "evaluate_grammar_pairs",
-    "evaluate_validation_bpb",
-    "run_qualitative_suite",
-    "summarize_bpb",
+    "build_locked_dsl_eval_tasks",
+    "build_locked_gate2_eval_tasks",
+    "dsl_answer_matches",
+    "evaluate_gate2",
+    "measure_throughput",
+    "resolve_dsl_eval_path",
+    "resolve_gate2_eval_path",
+    "run_compaction_probe",
+    "run_dsl_suite",
+    "run_real_research_suite",
 ]

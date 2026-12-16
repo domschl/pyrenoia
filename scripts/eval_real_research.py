@@ -495,11 +495,9 @@ def main() -> int:
         raise ValueError("--checkpoint is required unless --verify-kb is passed.")
 
     dev = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    tok_path = paths.data_dir / "tokenizer" / "tokenizer.json"
     model, tokenizer, meta = load_any_model(
         args.checkpoint,
         device=dev,
-        tokenizer_path=tok_path,
         adapter_path=args.adapter,
         load_in_4bit=args.load_in_4bit,
     )

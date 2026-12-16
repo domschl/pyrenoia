@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stage 4: Merge winning LoRA adapter into BF16 and export Q4_K_M / Q8_0 GGUF artifacts."""
+"""Merge a PEFT LoRA / QLoRA adapter into BF16 (exact dequant-nf4) and export quantized GGUFs."""
 
 from __future__ import annotations
 
@@ -256,12 +256,12 @@ def export_ggufs(
 
 def main() -> int:
     paths = load_local_paths()
-    parser = argparse.ArgumentParser(description="Stage 4: Merge LoRA -> BF16 -> GGUF (Q4_K_M / Q8_0).")
+    parser = argparse.ArgumentParser(description="Merge LoRA -> BF16 (dequant-nf4) -> GGUF (Q8_0 / Q6_K / Q4_K_M).")
     parser.add_argument(
         "--adapter",
         type=Path,
-        default=paths.runs_dir / "stage2_6_qwen3_4b_sft",
-        help="Winning PEFT LoRA adapter directory",
+        default=paths.runs_dir / "qwen3_4b_sft",
+        help="Trained PEFT LoRA adapter directory",
     )
     parser.add_argument(
         "--out-dir",

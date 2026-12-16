@@ -67,35 +67,23 @@ def download_files(
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Sync recommended public datasets to local HF cache.")
-    parser.add_argument("--extra-edu", action="store_true", help="Download fineweb-edu shards 002 & 003")
+    parser = argparse.ArgumentParser(description="Sync required public fine-tuning & eval datasets to local HF cache.")
     parser.add_argument("--smoltalk", action="store_true", help="Download HuggingFaceTB/smol-smoltalk")
     parser.add_argument("--squad-gsm8k", action="store_true", help="Download rajpurkar/squad_v2 and openai/gsm8k")
-    parser.add_argument("--wiki-en", action="store_true", help="Download wikimedia/wikipedia 20231101.en")
-    parser.add_argument("--all", action="store_true", help="Download all recommended Phase 1–3 additions")
+    parser.add_argument("--wiki-simple", action="store_true", help="Download wikimedia/wikipedia 20231101.simple")
+    parser.add_argument("--all", action="store_true", help="Download all required fine-tuning & eval datasets")
     args = parser.parse_args()
 
     paths = load_local_paths()
     if paths.hf_cache_dir is None:
-        raise SystemExit("hf_cache_dir not configured (set COREGRAD_HF_CACHE or configs/sources.local.yaml)")
+        raise SystemExit("hf_cache_dir not configured (set PYRENOIA_HF_CACHE or configs/sources.local.yaml)")
 
-    do_edu = args.extra_edu or args.all
     do_smoltalk = args.smoltalk or args.all
     do_squad_gsm8k = args.squad_gsm8k or args.all
-    do_wiki_en = args.wiki_en
-    if not (do_edu or do_smoltalk or do_squad_gsm8k or do_wiki_en):
+    do_wiki_simple = args.wiki_simple or args.all
+    if not (do_smoltalk or do_squad_gsm8k or do_wiki_simple):
         parser.print_help()
         return 0
-
-    if do_edu:
-        download_files(
-            name="edu-en",
-            repo_id="HuggingFaceFW/fineweb-edu",
-            filenames=["sample/10BT/002_00000.parquet", "sample/10BT/003_00000.parquet"],
-            license_name="odc-by",
-            cache_root=paths.hf_cache_dir,
-            revision="87f09149ef4734204d70ed1d046ddc9ca3f2b8f9",
-        )
 
     if do_smoltalk:
         api = HfApi()
@@ -139,15 +127,15 @@ def main() -> int:
             cache_root=paths.hf_cache_dir,
         )
 
-    if do_wiki_en:
+    if do_wiki_simple:
         api = HfApi()
         wiki_files = [
             f
             for f in api.list_repo_files("wikimedia/wikipedia", repo_type="dataset")
-            if f.startswith("20231101.en/") and f.endswith(".parquet")
+            if f.startswith("20231101.simple/") and f.endswith(".parquet")
         ]
         download_files(
-            name="wiki-en",
+            name="wiki-simple",
             repo_id="wikimedia/wikipedia",
             filenames=sorted(wiki_files),
             license_name="cc-by-sa-4.0",

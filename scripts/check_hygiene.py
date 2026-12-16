@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Repository hygiene guard for coregrad.
+"""Repository hygiene guard for pyrenoia.
 
 Ensures tracked and untracked-non-ignored files do not leak machine-specific
 local paths, private directory names, or binary dataset/checkpoint artifacts.
@@ -27,6 +27,7 @@ FORBIDDEN_EXTENSIONS = {
     ".pth",
     ".safetensors",
     ".ckpt",
+    ".gguf",
     ".sqlite",
     ".db",
 }

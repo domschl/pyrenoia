@@ -1,4 +1,4 @@
-"""Unified research harness rollout loop for both HF/PEFT and legacy coregrad checkpoints."""
+"""Unified research harness rollout loop for HF/PEFT models and local GGUF / llama-server."""
 
 from __future__ import annotations
 
@@ -11,7 +11,6 @@ from pyrenoia.harness.compaction import compact_messages_with_agent, estimate_me
 from pyrenoia.harness.sources import LocalRetrieverSource, SourceRegistry
 from pyrenoia.hf.adapter import HFModelAdapter, load_hf_model_and_adapter
 from pyrenoia.hf.llama_server import LlamaServerAdapter, is_gguf_or_server_target
-from pyrenoia.model import PyrenoiaByteLM, PyrenoiaLM, load_checkpoint_model_and_tokenizer
 from pyrenoia.tools import (
     DEFAULT_SYSTEM_PROMPT,
     ToolExecutor,
@@ -20,7 +19,7 @@ from pyrenoia.tools import (
     strip_think_blocks,
 )
 from pyrenoia.tools.protocol import CALL_END, CALL_START, RESULT_END, RESULT_START
-from pyrenoia.tools.rollout import RolloutTrace, run_agent_rollout
+from pyrenoia.tools.rollout import RolloutTrace
 
 _ONE_SHOT_ADDENDUM = (
     "\n\nFormat example:\n"
@@ -31,30 +30,16 @@ _ONE_SHOT_ADDENDUM = (
 )
 
 
-def is_legacy_checkpoint_path(target: str | Path) -> bool:
-    p = Path(target)
-    return p.is_file() and p.suffix == ".pt"
-
-
 def load_any_model(
     model_or_checkpoint: str | Path,
     *,
     device: torch.device | None = None,
-    tokenizer_path: Path | None = None,
     adapter_path: str | Path | None = None,
     load_in_4bit: bool = False,
     max_seq_len: int = 4096,
-) -> tuple[Any, Any, dict[str, Any]]:
-    """Load a legacy .pt checkpoint, local GGUF / llama-server target, or HF / PEFT model."""
+) -> tuple[HFModelAdapter | LlamaServerAdapter, Any, dict[str, Any]]:
+    """Load a local GGUF / llama-server target or Hugging Face / PEFT model."""
     dev = device or torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    if is_legacy_checkpoint_path(model_or_checkpoint):
-        model, tokenizer, meta = load_checkpoint_model_and_tokenizer(
-            Path(model_or_checkpoint),
-            dev,
-            tokenizer_path=tokenizer_path,
-        )
-        model.eval()
-        return model, tokenizer, meta
 
     if is_gguf_or_server_target(model_or_checkpoint):
         adapter = LlamaServerAdapter(
@@ -86,7 +71,7 @@ def load_any_model(
 
 
 def run_harness_rollout(
-    model_or_adapter: PyrenoiaLM | PyrenoiaByteLM | HFModelAdapter | LlamaServerAdapter,
+    model_or_adapter: HFModelAdapter | LlamaServerAdapter,
     tokenizer: Any,
     question: str,
     executor: ToolExecutor | None,
@@ -102,6 +87,7 @@ def run_harness_rollout(
     one_shot_example: bool = False,
 ) -> RolloutTrace:
     """Execute a multi-turn tool-using rollout in the unified research harness."""
+    _ = device
     effective_executor = executor
     if effective_executor is None and source_registry is not None:
         effective_executor = ToolExecutor(source_registry)
@@ -113,20 +99,6 @@ def run_harness_rollout(
     ):
         source_registry.register(LocalRetrieverSource(effective_executor.retriever))
         effective_executor = ToolExecutor(source_registry)
-
-    if not isinstance(model_or_adapter, (HFModelAdapter, LlamaServerAdapter)):
-        return run_agent_rollout(
-            model_or_adapter,
-            tokenizer,
-            question,
-            effective_executor,
-            device,
-            system_prompt=system_prompt,
-            max_tool_turns=max_tool_turns,
-            max_new_tokens_per_turn=max_new_tokens_per_turn,
-            temperature=temperature,
-            top_k=top_k,
-        )
 
     sys_text = system_prompt + (_ONE_SHOT_ADDENDUM if one_shot_example else "")
     messages: list[dict[str, str]] = [

@@ -1,4 +1,4 @@
-"""Canonical cognitive-core tool protocol, AST call parser, and masked SFT encoder."""
+"""Canonical cognitive-core tool protocol, plain-text markers, and AST call parser."""
 
 from __future__ import annotations
 
@@ -8,25 +8,24 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-from pyrenoia.tokenizer import PyrenoiaTokenizer
-from pyrenoia.tokenizer.special_tokens import (
-    ASSISTANT_END,
-    ASSISTANT_START,
-    BOS_TOKEN,
-    CALL_END,
-    CALL_START,
-    CITE_END,
-    CITE_START,
-    EOS_TOKEN,
-    RESULT_END,
-    RESULT_START,
-    SYSTEM_END,
-    SYSTEM_START,
-    THINK_END,
-    THINK_START,
-    USER_END,
-    USER_START,
-)
+# Plain-text protocol markers rendered inside open-weights native chat templates (zero vocab surgery)
+PAD_TOKEN = "<|pad|>"
+BOS_TOKEN = "<|bos|>"
+EOS_TOKEN = "<|eos|>"
+SYSTEM_START = "<|system|>"
+SYSTEM_END = "<|/system|>"
+USER_START = "<|user|>"
+USER_END = "<|/user|>"
+ASSISTANT_START = "<|assistant|>"
+ASSISTANT_END = "<|/assistant|>"
+THINK_START = "<|think|>"
+THINK_END = "<|/think|>"
+CALL_START = "<|call|>"
+CALL_END = "<|/call|>"
+RESULT_START = "<|result|>"
+RESULT_END = "<|/result|>"
+CITE_START = "<|cite|>"
+CITE_END = "<|/cite|>"
 
 ALLOWED_TOOLS: dict[str, dict[str, type | tuple[type, ...]]] = {
     "search": {"query": str, "k": int},
@@ -46,6 +45,7 @@ _CALL_BLOCK_RE = re.compile(re.escape(CALL_START) + r"(.*?)" + re.escape(CALL_EN
 _CITE_RE = re.compile(re.escape(CITE_START) + r"([^<]+?)" + re.escape(CITE_END))
 _THINK_RE = re.compile(re.escape(THINK_START) + r".*?" + re.escape(THINK_END), re.DOTALL)
 
+# Keep prompt text aligned with trained v1.0.0 checkpoints until Stage 3 retrains v1.1.0
 DEFAULT_SYSTEM_PROMPT = (
     "You are coregrad, a compact research assistant. "
     "Use tools when external knowledge or exact calculation is needed: "
@@ -107,7 +107,6 @@ def parse_tool_call(raw: str) -> ToolCall:
     args: dict[str, Any] = {}
 
     if node.args:
-        # Map positional arguments onto canonical parameter order if known
         param_order = list(ALLOWED_TOOLS.get(name, {}).keys())
         if len(node.args) > len(param_order):
             raise ValueError(f"Too many positional arguments for {name}")
@@ -166,7 +165,7 @@ def strip_think_blocks(text: str) -> str:
 
 
 def format_turn(turn: Turn) -> str:
-    """Wrap one Turn with canonical special tokens."""
+    """Wrap one Turn with canonical protocol markers."""
     role = turn.role
     c = turn.content
     if role == "system":
@@ -191,33 +190,3 @@ def render_trajectory(turns: list[Turn], add_bos: bool = True, add_eos: bool = T
     if add_eos:
         parts.append(EOS_TOKEN)
     return "".join(parts)
-
-
-def encode_masked_trajectory(
-    turns: list[Turn],
-    tokenizer: PyrenoiaTokenizer,
-    max_seq_len: int | None = None,
-) -> tuple[list[int], list[int]]:
-    """Encode turns into (input_ids, labels) with non-assistant spans masked to -100.
-
-    Labels are aligned for next-token prediction by the caller (i.e. inputs=ids[:-1],
-    targets=labels[1:]), so labels[i] is either ids[i] (trainable) or -100 (masked).
-    """
-    ids: list[int] = [tokenizer.bos_id]
-    labels: list[int] = [-100]
-
-    for turn in turns:
-        seg_ids = tokenizer.encode(format_turn(turn), add_bos=False, add_eos=False)
-        ids.extend(seg_ids)
-        if turn.role in TRAINABLE_ROLES:
-            labels.extend(seg_ids)
-        else:
-            labels.extend([-100] * len(seg_ids))
-
-    ids.append(tokenizer.eos_id)
-    labels.append(tokenizer.eos_id)
-
-    if max_seq_len is not None and len(ids) > max_seq_len:
-        ids = ids[:max_seq_len]
-        labels = labels[:max_seq_len]
-    return ids, labels

@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
-"""Evaluate any coregrad checkpoint on the locked Phase 5 pyrenoia-DSL benchmark."""
+"""Evaluate a pyrenoia checkpoint on the locked pyrenoia-DSL benchmark."""
 
 from __future__ import annotations
 
 import argparse
 import json
-import re
 import time
 from pathlib import Path
 from typing import Any
@@ -13,24 +12,11 @@ from typing import Any
 import torch
 
 from pyrenoia.config import load_local_paths
+from pyrenoia.eval import dsl_answer_matches, resolve_dsl_eval_path
 from pyrenoia.harness import load_any_model, run_harness_rollout
 from pyrenoia.tools import ToolExecutor
-from pyrenoia.tools.rollout import answer_matches
 
-
-def _dsl_answer_matches(final_answer: str, expected: str, level: str) -> bool:
-    if answer_matches(final_answer, expected):
-        return True
-    # Normalize whitespace/formatting for algebraic expressions, lists, and dicts
-    fa_compact = re.sub(r"\s+", "", final_answer.lower())
-    ex_compact = re.sub(r"\s+", "", expected.lower())
-    if ex_compact and ex_compact in fa_compact:
-        return True
-    if level == "logic":
-        matches = re.findall(r"\b(true|false|unknown)\b", final_answer, re.IGNORECASE)
-        if matches and matches[-1].lower() == expected.lower():
-            return True
-    return False
+_dsl_answer_matches = dsl_answer_matches
 
 
 def main() -> int:
@@ -61,7 +47,7 @@ def main() -> int:
     model_name = getattr(getattr(model, "cfg", None), "name", None) or getattr(model, "model_name", args.checkpoint)
     ckpt_label = Path(args.checkpoint).parent.name if Path(args.checkpoint).exists() else args.checkpoint.replace("/", "__")
 
-    eval_path = args.eval_json or (paths.data_dir / "phase5" / "dsl_eval_tasks.json")
+    eval_path = args.eval_json or resolve_dsl_eval_path(paths.data_dir)
     tasks: list[dict[str, Any]] = json.loads(eval_path.read_text(encoding="utf-8"))["tasks"]
     if args.max_tasks is not None:
         tasks = tasks[: args.max_tasks]

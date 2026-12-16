@@ -1,0 +1,37 @@
+# Example pyrenoia research client configuration.
+# Copy to ~/.config/pyrenoia/config.toml (user default) or ./pyrenoia.toml (project-local, gitignored).
+# Precedence (lowest -> highest): defaults < ~/.config/pyrenoia/config.toml < ./pyrenoia.toml < env vars < CLI flags.
+
+[model]
+# Local GGUF file, Hugging Face model ID/dir, or leave unset to auto-discover runs/release_*/...q6_k.gguf
+# checkpoint = "runs/release_v1_0_0/pyrenoia-qwen3-4b-v1.0.0-q6_k.gguf"
+# adapter = "runs/qwen3_4b_sft"
+load_in_4bit = false
+
+[server]
+# Point at an already-running external llama-server (overrides auto-discovery; [model].checkpoint takes precedence if both set)
+# url = "http://127.0.0.1:8080"
+ctx_size = 4096
+# n_gpu_layers = 99      # Omit for auto (99 on CUDA, 0 on CPU); only applies to managed local GGUF
+# threads = 8            # Optional CPU thread count for managed local GGUF
+# api_key = "${PYRENOIA_API_KEY}"  # Optional Authorization: Bearer token for remote llama-server
+request_timeout_s = 120.0
+cache_prompt = true      # Reuse KV prefix across multi-turn chats on llama-server
+
+[retrieval]
+# Default built index directory (from `pyrenoia index <markdown_dir> --use-embeddinggemma2`)
+# index = "data/index/my_notes"
+# use_embeddinggemma2 = true  # Omit to auto-detect from index embeddings.npy
+mrl_dim = 256
+search_k = 4
+max_chunks_per_doc = 2   # Cap overlapping chunks per document so other candidate docs aren't crowded out
+
+[client]
+max_tool_turns = 6
+max_new_tokens_per_turn = 220
+compact_tokens = 2600    # Auto-compact history into <|notes|> above N estimated tokens (0 disables)
+temperature = 0.0
+thorough = false         # When true, nudges a second search phrasing if the model abstains after 1 search
+show_think = true
+show_trace = true
+plain = false

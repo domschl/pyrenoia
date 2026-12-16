@@ -13,6 +13,7 @@ build/
 configs/sources.local.yaml
 *.local.yaml
 *.local.toml
+pyrenoia.toml
 .env
 .env.*
 
@@ -28,6 +29,7 @@ configs/sources.local.yaml
 *.pth
 *.safetensors
 *.ckpt
+*.gguf
 *.sqlite
 *.db
 

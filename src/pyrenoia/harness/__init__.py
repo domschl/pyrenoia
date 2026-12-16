@@ -3,6 +3,7 @@
 from pyrenoia.harness.compaction import (
     NOTES_END,
     NOTES_START,
+    compact_history_with_agent,
     compact_messages_with_agent,
     estimate_message_tokens,
     extract_notes_block,
@@ -17,6 +18,7 @@ __all__ = [
     "LocalRetrieverSource",
     "SourceConnector",
     "SourceRegistry",
+    "compact_history_with_agent",
     "compact_messages_with_agent",
     "estimate_message_tokens",
     "extract_notes_block",

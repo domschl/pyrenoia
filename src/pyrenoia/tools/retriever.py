@@ -54,14 +54,18 @@ class SearchHit:
     end: int
     score: float
     text: str
+    total_chars: int | None = None
 
     def to_compact_dict(self) -> dict[str, object]:
-        return {
+        out: dict[str, object] = {
             "doc_id": self.doc_id,
             "title": self.title,
             "span": [self.start, self.end],
             "text": self.text,
         }
+        if self.total_chars is not None:
+            out["total_chars"] = self.total_chars
+        return out
 
 
 class Retriever(Protocol):
@@ -329,7 +333,18 @@ class InMemoryBM25Retriever:
         hits: list[SearchHit] = []
         for score, idx in scored[: max(1, min(k, 10))]:
             doc_id, title, start, end, snippet, _, _ = self._chunks[idx]
-            hits.append(SearchHit(doc_id=doc_id, title=title, start=start, end=end, score=score, text=snippet))
+            doc = self.docs.get(doc_id)
+            hits.append(
+                SearchHit(
+                    doc_id=doc_id,
+                    title=title,
+                    start=start,
+                    end=end,
+                    score=score,
+                    text=snippet,
+                    total_chars=len(doc.text) if doc is not None else None,
+                )
+            )
         return hits
 
     def read(self, doc_id: str, start: int = 0, length: int = 800) -> dict[str, object]:
@@ -379,13 +394,20 @@ def is_likely_english(text: str, min_marker_ratio: float = 0.06) -> bool:
 class HybridMarkdownIndex:
     """Persistent SQLite FTS5 script-aware BM25 + optional EmbeddingGemma 2 dense vector index fused via RRF."""
 
-    def __init__(self, index_dir: Path, embedder: Embedder | None = None) -> None:
+    def __init__(
+        self,
+        index_dir: Path,
+        embedder: Embedder | None = None,
+        *,
+        max_chunks_per_doc: int | None = None,
+    ) -> None:
         self.index_dir = index_dir
         self.index_dir.mkdir(parents=True, exist_ok=True)
         self.db_path = self.index_dir / "index.sqlite"
         self.vec_path = self.index_dir / "embeddings.npy"
         self.meta_path = self.index_dir / "meta.json"
         self.embedder = embedder
+        self.max_chunks_per_doc = max_chunks_per_doc
         self._conn = sqlite3.connect(str(self.db_path))
         self._init_schema()
         self._vectors: np.ndarray | None = None
@@ -648,8 +670,17 @@ class HybridMarkdownIndex:
                 )
         return hits
 
-    def search(self, query: str, k: int = 3, rrf_k: int = 60) -> list[SearchHit]:
-        pool = max(20, k * 5)
+    def search(
+        self,
+        query: str,
+        k: int = 3,
+        rrf_k: int = 60,
+        *,
+        max_chunks_per_doc: int | None = None,
+    ) -> list[SearchHit]:
+        limit_k = max(1, min(k, 10))
+        cap = self.max_chunks_per_doc if max_chunks_per_doc is None else max_chunks_per_doc
+        pool = max(20, limit_k * 5)
         bm25_ids = self._bm25_ranks(query, limit=pool)
         dense_ids = self._dense_ranks(query, limit=pool)
 
@@ -662,24 +693,39 @@ class HybridMarkdownIndex:
         if not rrf_scores:
             return []
 
-        top_cids = sorted(rrf_scores, key=lambda c: rrf_scores[c], reverse=True)[: max(1, min(k, 10))]
+        ranked_cids = sorted(rrf_scores, key=lambda c: rrf_scores[c], reverse=True)
         hits: list[SearchHit] = []
-        for cid in top_cids:
+        overflow: list[SearchHit] = []
+        per_doc_counts: dict[str, int] = {}
+
+        for cid in ranked_cids:
+            if len(hits) >= limit_k:
+                break
             row = self._conn.execute(
-                "SELECT doc_id, title, start_char, end_char, text FROM chunks WHERE chunk_id = ?",
+                "SELECT c.doc_id, c.title, c.start_char, c.end_char, c.text, LENGTH(d.text) "
+                "FROM chunks c LEFT JOIN docs d ON c.doc_id = d.doc_id WHERE c.chunk_id = ?",
                 (cid,),
             ).fetchone()
-            if row is not None:
-                hits.append(
-                    SearchHit(
-                        doc_id=row[0],
-                        title=row[1],
-                        start=int(row[2]),
-                        end=int(row[3]),
-                        score=rrf_scores[cid],
-                        text=row[4],
-                    )
-                )
+            if row is None:
+                continue
+            doc_id = str(row[0])
+            hit = SearchHit(
+                doc_id=doc_id,
+                title=str(row[1]),
+                start=int(row[2]),
+                end=int(row[3]),
+                score=rrf_scores[cid],
+                text=str(row[4]),
+                total_chars=int(row[5]) if row[5] is not None else None,
+            )
+            if cap is not None and cap > 0 and per_doc_counts.get(doc_id, 0) >= cap:
+                overflow.append(hit)
+                continue
+            per_doc_counts[doc_id] = per_doc_counts.get(doc_id, 0) + 1
+            hits.append(hit)
+
+        if len(hits) < limit_k and overflow:
+            hits.extend(overflow[: limit_k - len(hits)])
         return hits
 
     def read(self, doc_id: str, start: int = 0, length: int = 800) -> dict[str, object]:

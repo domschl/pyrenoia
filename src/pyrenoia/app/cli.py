@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -11,9 +12,19 @@ import torch
 
 from pyrenoia.app.demo import MULTILINGUAL_DEMO_QUESTIONS, build_multilingual_demo_library
 from pyrenoia.app.tui import ResearchTUI
-from pyrenoia.config import load_local_paths
-from pyrenoia.harness import load_any_model, run_harness_rollout
-from pyrenoia.tools import EmbeddingGemma2Embedder, HybridMarkdownIndex, ToolExecutor
+from pyrenoia.config import ClientConfig, load_local_paths
+from pyrenoia.harness import (
+    compact_history_with_agent,
+    estimate_message_tokens,
+    load_any_model,
+    run_harness_rollout,
+)
+from pyrenoia.tools import (
+    DEFAULT_SYSTEM_PROMPT,
+    EmbeddingGemma2Embedder,
+    HybridMarkdownIndex,
+    ToolExecutor,
+)
 from pyrenoia.tools.dsl import safe_dsl
 from pyrenoia.tools.rollout import RolloutTrace
 
@@ -52,6 +63,7 @@ def _open_hybrid_index(
     *,
     use_embeddinggemma2: bool | None = None,
     mrl_dim: int = 256,
+    max_chunks_per_doc: int | None = 2,
 ) -> HybridMarkdownIndex | None:
     """Open an existing HybridMarkdownIndex, auto-attaching EmbeddingGemma 2 when vectors are present."""
     if index_dir is None:
@@ -85,7 +97,7 @@ def _open_hybrid_index(
                 "[note] Index contains dense vectors, but 'sentence-transformers' is not installed "
                 "(run `uv sync --extra dev --extra retrieval`). Falling back to script-aware BM25."
             )
-    return HybridMarkdownIndex(index_dir, embedder=embedder)
+    return HybridMarkdownIndex(index_dir, embedder=embedder, max_chunks_per_doc=max_chunks_per_doc)
 
 
 def ensure_multilingual_demo_index(
@@ -174,6 +186,19 @@ def _describe_index(index: HybridMarkdownIndex | None) -> tuple[str, int, int]:
     return f"{index.db_path} ({count_str} | {vec_tag})", n_docs, n_chunks
 
 
+def append_session_turn(
+    history: list[dict[str, str]],
+    question: str,
+    trace: RolloutTrace,
+) -> None:
+    """Append a completed turn to session history, keeping only user prompt + concise cited answer."""
+    answer = trace.final_answer.strip()
+    if not answer:
+        return
+    history.append({"role": "user", "content": question})
+    history.append({"role": "assistant", "content": answer})
+
+
 def run_single_query(
     checkpoint_path: str | Path,
     question: str,
@@ -181,17 +206,33 @@ def run_single_query(
     *,
     adapter_path: Path | None = None,
     load_in_4bit: bool = False,
-    compact_threshold_tokens: int | None = None,
+    ctx_size: int = 4096,
+    n_gpu_layers: int | None = None,
+    threads: int | None = None,
+    api_key: str | None = None,
+    cache_prompt: bool = True,
+    request_timeout_s: float = 120.0,
+    compact_threshold_tokens: int | None = 2600,
     use_embeddinggemma2: bool | None = None,
     mrl_dim: int = 256,
+    search_k: int = 4,
+    max_chunks_per_doc: int | None = 2,
+    max_tool_turns: int = 6,
+    max_new_tokens_per_turn: int = 220,
     temperature: float = 0.0,
+    thorough: bool = False,
     show_sources: bool = False,
     show_think: bool = True,
     show_trace: bool = True,
     plain: bool = False,
 ) -> RolloutTrace | None:
     tui = ResearchTUI(plain=plain)
-    index = _open_hybrid_index(index_dir, use_embeddinggemma2=use_embeddinggemma2, mrl_dim=mrl_dim)
+    index = _open_hybrid_index(
+        index_dir,
+        use_embeddinggemma2=use_embeddinggemma2,
+        mrl_dim=mrl_dim,
+        max_chunks_per_doc=max_chunks_per_doc,
+    )
     model: Any = None
     try:
         ret_tag, n_docs, _ = _describe_index(index)
@@ -209,18 +250,25 @@ def run_single_query(
             device=device,
             adapter_path=adapter_path,
             load_in_4bit=load_in_4bit,
+            max_seq_len=ctx_size,
+            n_gpu_layers=n_gpu_layers,
+            threads=threads,
+            api_key=api_key,
+            cache_prompt=cache_prompt,
+            request_timeout_s=request_timeout_s,
         )
         model.eval()
         trace = run_harness_rollout(
             model,
             tokenizer,
             question,
-            ToolExecutor(index),
+            ToolExecutor(index, default_search_k=search_k),
             device,
-            max_tool_turns=4,
-            max_new_tokens_per_turn=220,
+            max_tool_turns=max_tool_turns,
+            max_new_tokens_per_turn=max_new_tokens_per_turn,
             temperature=temperature,
             compact_threshold_tokens=compact_threshold_tokens,
+            thorough=thorough,
         )
         tui.render_trace(trace, show_think=show_think, show_trace=show_trace, show_question=True)
         if show_sources and index is not None:
@@ -251,36 +299,85 @@ def run_interactive_chat(
     *,
     adapter_path: Path | None = None,
     load_in_4bit: bool = False,
-    compact_threshold_tokens: int | None = None,
+    ctx_size: int = 4096,
+    n_gpu_layers: int | None = None,
+    threads: int | None = None,
+    api_key: str | None = None,
+    cache_prompt: bool = True,
+    request_timeout_s: float = 120.0,
+    compact_threshold_tokens: int | None = 2600,
     use_embeddinggemma2: bool | None = None,
     mrl_dim: int = 256,
+    search_k: int = 4,
+    max_chunks_per_doc: int | None = 2,
+    max_tool_turns: int = 6,
+    max_new_tokens_per_turn: int = 220,
     temperature: float = 0.0,
+    thorough: bool = False,
     demo_dir: Path | None = None,
     show_think: bool = True,
     show_trace: bool = True,
     plain: bool = False,
+    resolved_config: ClientConfig | None = None,
 ) -> None:
     tui = ResearchTUI(plain=plain)
-    index = _open_hybrid_index(index_dir, use_embeddinggemma2=use_embeddinggemma2, mrl_dim=mrl_dim)
+    index = _open_hybrid_index(
+        index_dir,
+        use_embeddinggemma2=use_embeddinggemma2,
+        mrl_dim=mrl_dim,
+        max_chunks_per_doc=max_chunks_per_doc,
+    )
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     model, tokenizer, meta = load_any_model(
         checkpoint_path,
         device=device,
         adapter_path=adapter_path,
         load_in_4bit=load_in_4bit,
+        max_seq_len=ctx_size,
+        n_gpu_layers=n_gpu_layers,
+        threads=threads,
+        api_key=api_key,
+        cache_prompt=cache_prompt,
+        request_timeout_s=request_timeout_s,
     )
     model.eval()
 
-    executor = ToolExecutor(index)
+    executor = ToolExecutor(index, default_search_k=search_k)
     model_name = getattr(model, "model_name", str(checkpoint_path))
     backend = str(meta.get("backend", "hf"))
     ret_tag, n_docs, _ = _describe_index(index)
+    active_thorough = thorough
+    active_cfg = resolved_config or ClientConfig(
+        checkpoint=str(checkpoint_path),
+        adapter=adapter_path,
+        load_in_4bit=load_in_4bit,
+        ctx_size=ctx_size,
+        n_gpu_layers=n_gpu_layers,
+        threads=threads,
+        api_key=api_key,
+        request_timeout_s=request_timeout_s,
+        cache_prompt=cache_prompt,
+        index=index_dir,
+        use_embeddinggemma2=use_embeddinggemma2,
+        mrl_dim=mrl_dim,
+        search_k=search_k,
+        max_chunks_per_doc=max_chunks_per_doc or 0,
+        max_tool_turns=max_tool_turns,
+        max_new_tokens_per_turn=max_new_tokens_per_turn,
+        compact_tokens=compact_threshold_tokens,
+        temperature=temperature,
+        thorough=active_thorough,
+        show_think=show_think,
+        show_trace=show_trace,
+        plain=plain,
+    )
+    mode_tag = f"4-tool + pyrenoia-DSL{' | thorough' if active_thorough else ''}"
     tui.print_banner(
         model_name=model_name,
         params_m=model.num_parameters() / 1e6,
         backend=backend,
         device=str(device),
-        mode_tag="4-tool + pyrenoia-DSL",
+        mode_tag=mode_tag,
         index_tag=ret_tag,
     )
     if index is not None and n_docs == 0:
@@ -292,6 +389,8 @@ def run_interactive_chat(
     if demo_dir is not None:
         tui.print_examples(_load_examples(demo_dir))
 
+    history: list[dict[str, str]] = []
+    session_retrieved_docs: set[str] = set()
     last_trace: RolloutTrace | None = None
 
     try:
@@ -309,12 +408,47 @@ def run_interactive_chat(
             if low == "/help":
                 tui.print_help()
                 continue
+            if low in {"/clear", "/reset"}:
+                history.clear()
+                session_retrieved_docs.clear()
+                last_trace = None
+                tui.print_info("[history] Cleared conversation history.", style="cyan")
+                continue
+            if low == "/history":
+                est = estimate_message_tokens(
+                    [{"role": "system", "content": DEFAULT_SYSTEM_PROMPT}] + history,
+                    tokenizer,
+                )
+                tui.print_history(history, est, ctx_size)
+                continue
+            if low == "/compact":
+                if not history:
+                    tui.print_info("[compact] Conversation history is empty.")
+                else:
+                    history, notes_block = compact_history_with_agent(
+                        model,
+                        DEFAULT_SYSTEM_PROMPT,
+                        history,
+                        temperature=temperature,
+                    )
+                    tui.print_info(f"[compact] History compressed to working memory:\n{notes_block}", style="cyan")
+                continue
+            if low == "/thorough":
+                active_thorough = not active_thorough
+                active_cfg = replace(active_cfg, thorough=active_thorough)
+                tui.print_info(f"[thorough] {'ON' if active_thorough else 'OFF'}", style="cyan")
+                continue
+            if low == "/config":
+                tui.print_config(active_cfg.to_display_dict())
+                continue
             if low == "/think":
                 show_think = not show_think
+                active_cfg = replace(active_cfg, show_think=show_think)
                 tui.print_info(f"[think] {'ON' if show_think else 'OFF'}", style="cyan")
                 continue
             if low == "/trace":
                 show_trace = not show_trace
+                active_cfg = replace(active_cfg, show_trace=show_trace)
                 tui.print_info(f"[trace] {'ON' if show_trace else 'OFF'}", style="yellow")
                 continue
             if low == "/examples":
@@ -338,7 +472,7 @@ def run_interactive_chat(
                     tui.print_info("[search] No index mounted.")
                 else:
                     q = question[8:].strip()
-                    tui.print_search_hits(index.search(q, k=5))
+                    tui.print_search_hits(index.search(q, k=max(5, search_k)))
                 continue
             if low.startswith("/calc "):
                 expr = question[6:].strip()
@@ -354,13 +488,35 @@ def run_interactive_chat(
                 question,
                 executor,
                 device,
-                max_tool_turns=4,
-                max_new_tokens_per_turn=220,
+                history=history,
+                prior_retrieved_doc_ids=session_retrieved_docs,
+                max_tool_turns=max_tool_turns,
+                max_new_tokens_per_turn=max_new_tokens_per_turn,
                 temperature=temperature,
                 compact_threshold_tokens=compact_threshold_tokens,
+                thorough=active_thorough,
             )
             last_trace = trace
+            session_retrieved_docs.update(trace.retrieved_doc_ids)
+            append_session_turn(history, question, trace)
             tui.render_trace(trace, show_think=show_think, show_trace=show_trace, show_question=False)
+
+            if compact_threshold_tokens is not None and len(history) >= 4:
+                est_hist = estimate_message_tokens(
+                    [{"role": "system", "content": DEFAULT_SYSTEM_PROMPT}] + history,
+                    tokenizer,
+                )
+                if est_hist >= int(compact_threshold_tokens * 0.85):
+                    history, _ = compact_history_with_agent(
+                        model,
+                        DEFAULT_SYSTEM_PROMPT,
+                        history,
+                        temperature=temperature,
+                    )
+                    tui.print_info(
+                        f"[compact] Auto-compacted conversation history (~{est_hist} tok -> working memory).",
+                        style="dim cyan",
+                    )
     finally:
         if index is not None:
             index.close()

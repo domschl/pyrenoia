@@ -19,7 +19,7 @@ from pyrenoia.tools import (
     strip_think_blocks,
 )
 from pyrenoia.tools.protocol import CALL_END, CALL_START, RESULT_END, RESULT_START
-from pyrenoia.tools.rollout import RolloutTrace
+from pyrenoia.tools.rollout import RolloutTrace, answer_matches
 
 _ONE_SHOT_ADDENDUM = (
     "\n\nFormat example:\n"
@@ -27,6 +27,13 @@ _ONE_SHOT_ADDENDUM = (
     "Assistant: <|think|>Compute 12 * 15 via calc.<|/think|><|call|>calc(expr=\"12 * 15\")<|/call|>\n"
     "User: <|result|>180<|/result|>\n"
     "Assistant: 180"
+)
+
+_THOROUGH_RETRY_NUDGE = (
+    "Only one search phrasing was tried. Before concluding the information is absent, "
+    "try a different angle: rephrase with synonyms or broader entity terms, check list_docs(filter=...), "
+    "or read(doc_id, start=...) more of a promising document. "
+    "If the documents still do not contain the answer, state that clearly without guessing."
 )
 
 
@@ -37,15 +44,25 @@ def load_any_model(
     adapter_path: str | Path | None = None,
     load_in_4bit: bool = False,
     max_seq_len: int = 4096,
+    n_gpu_layers: int | None = None,
+    threads: int | None = None,
+    api_key: str | None = None,
+    cache_prompt: bool = True,
+    request_timeout_s: float = 120.0,
 ) -> tuple[HFModelAdapter | LlamaServerAdapter, Any, dict[str, Any]]:
     """Load a local GGUF / llama-server target or Hugging Face / PEFT model."""
     dev = device or torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
     if is_gguf_or_server_target(model_or_checkpoint):
+        ngl = (99 if dev.type == "cuda" else 0) if n_gpu_layers is None else int(n_gpu_layers)
         adapter = LlamaServerAdapter(
             model_or_checkpoint,
             max_seq_len=max_seq_len,
-            n_gpu_layers=99 if dev.type == "cuda" else 0,
+            n_gpu_layers=ngl,
+            threads=threads,
+            api_key=api_key,
+            cache_prompt=cache_prompt,
+            request_timeout_s=request_timeout_s,
         )
         meta = {
             "backend": "llama_server",
@@ -78,6 +95,8 @@ def run_harness_rollout(
     device: torch.device,
     *,
     system_prompt: str = DEFAULT_SYSTEM_PROMPT,
+    history: list[dict[str, str]] | None = None,
+    prior_retrieved_doc_ids: set[str] | None = None,
     source_registry: SourceRegistry | None = None,
     max_tool_turns: int = 4,
     max_new_tokens_per_turn: int = 200,
@@ -85,6 +104,7 @@ def run_harness_rollout(
     top_k: int = 40,
     compact_threshold_tokens: int | None = None,
     one_shot_example: bool = False,
+    thorough: bool = False,
 ) -> RolloutTrace:
     """Execute a multi-turn tool-using rollout in the unified research harness."""
     _ = device
@@ -98,20 +118,29 @@ def run_harness_rollout(
         and not source_registry.source_names
     ):
         source_registry.register(LocalRetrieverSource(effective_executor.retriever))
-        effective_executor = ToolExecutor(source_registry)
+        effective_executor = ToolExecutor(source_registry, default_search_k=effective_executor.default_search_k)
 
     sys_text = system_prompt + (_ONE_SHOT_ADDENDUM if one_shot_example else "")
-    messages: list[dict[str, str]] = [
-        {"role": "system", "content": sys_text},
-        {"role": "user", "content": question},
-    ]
+    messages: list[dict[str, str]] = [{"role": "system", "content": sys_text}]
+    if history:
+        for msg in history:
+            role = str(msg.get("role", ""))
+            content = str(msg.get("content", ""))
+            if role in {"user", "assistant"} and content:
+                messages.append({"role": role, "content": content})
+    active_user_index = len(messages)
+    messages.append({"role": "user", "content": question})
+
     transcript_parts: list[str] = [f"System: {sys_text}", f"User: {question}"]
     raw_calls: list[str] = []
     valid_calls = 0
-    retrieved_docs: set[str] = set()
+    search_calls = 0
+    retrieved_docs: set[str] = set(prior_retrieved_doc_ids) if prior_retrieved_doc_ids else set()
     last_assistant_text = ""
+    thorough_nudged = False
 
-    for _ in range(max_tool_turns + 1):
+    max_steps = max_tool_turns + 1
+    for step_idx in range(max_steps):
         gen = model_or_adapter.generate_turn(
             messages,
             max_new_tokens=max_new_tokens_per_turn,
@@ -125,6 +154,22 @@ def run_harness_rollout(
 
         calls = extract_tool_calls(gen.text)
         if not calls or effective_executor is None:
+            # Optional thorough-mode gate: if the model abstains after at most 1 search call
+            # and we have budget for another search + synthesis turn, nudge one alternative avenue.
+            can_retry = (
+                thorough
+                and not thorough_nudged
+                and effective_executor is not None
+                and effective_executor.retriever is not None
+                and search_calls <= 1
+                and (max_steps - 1 - step_idx) >= 2
+                and answer_matches(strip_think_blocks(gen.text), "", should_abstain=True)
+            )
+            if can_retry:
+                thorough_nudged = True
+                messages.append({"role": "user", "content": _THOROUGH_RETRY_NUDGE})
+                transcript_parts.append(f"ThoroughRetry: {_THOROUGH_RETRY_NUDGE}")
+                continue
             break
 
         call_str = calls[-1]
@@ -133,6 +178,8 @@ def run_harness_rollout(
         if exec_res.ok:
             valid_calls += 1
             retrieved_docs.update(exec_res.retrieved_doc_ids)
+            if exec_res.tool_name == "search":
+                search_calls += 1
 
         res_block = f"{RESULT_START}{exec_res.output}{RESULT_END}"
         messages.append({"role": "user", "content": res_block})
@@ -145,8 +192,10 @@ def run_harness_rollout(
             messages, notes_block = compact_messages_with_agent(
                 model_or_adapter,
                 messages,
+                current_user_index=active_user_index,
                 temperature=temperature,
             )
+            active_user_index = 1
             transcript_parts.append(f"Compaction: {notes_block}")
 
     final_clean = strip_think_blocks(last_assistant_text)
@@ -167,4 +216,5 @@ def run_harness_rollout(
         tool_calls_total=len(raw_calls),
         retrieved_doc_ids=retrieved_docs,
         cited_doc_ids=cited,
+        thorough_retried=thorough_nudged,
     )

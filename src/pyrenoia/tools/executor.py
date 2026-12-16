@@ -22,8 +22,9 @@ class ExecutionResult:
 class ToolExecutor:
     """Executes validated search, read, list_docs, and calc calls safely."""
 
-    def __init__(self, retriever: Retriever | None = None) -> None:
+    def __init__(self, retriever: Retriever | None = None, *, default_search_k: int = 3) -> None:
         self.retriever = retriever
+        self.default_search_k = max(1, min(int(default_search_k), 10))
 
     def execute_raw(self, call_str: str) -> ExecutionResult:
         try:
@@ -57,7 +58,7 @@ class ToolExecutor:
             )
 
         if call.name == "search":
-            k = int(call.args.get("k", 3))
+            k = int(call.args.get("k", self.default_search_k))
             hits = self.retriever.search(str(call.args["query"]), k=k)
             payload = [h.to_compact_dict() for h in hits]
             doc_ids = tuple(h.doc_id for h in hits)

@@ -61,12 +61,18 @@ class LlamaServerAdapter:
         *,
         max_seq_len: int = 4096,
         n_gpu_layers: int = 99,
+        threads: int | None = None,
+        api_key: str | None = None,
+        cache_prompt: bool = True,
         startup_timeout_s: float = 90.0,
         request_timeout_s: float = 120.0,
         extra_server_args: tuple[str, ...] = (),
     ) -> None:
         self.target = str(target).strip()
         self.max_seq_len = int(max_seq_len)
+        self.threads = int(threads) if threads is not None else None
+        self.api_key = api_key.strip() if api_key else None
+        self.cache_prompt = bool(cache_prompt)
         self.request_timeout_s = float(request_timeout_s)
         self.tokenizer: Any = None
         self._proc: subprocess.Popen[bytes] | None = None
@@ -78,6 +84,7 @@ class LlamaServerAdapter:
         if self.target.startswith(("http://", "https://")):
             self.base_url = self.target.rstrip("/")
             self.model_name = self.base_url
+            self._verify_external_server()
         else:
             gguf_path = Path(self.target).resolve()
             if not gguf_path.is_file():
@@ -91,6 +98,66 @@ class LlamaServerAdapter:
             )
 
         self._query_server_metadata()
+
+    def _auth_headers(self, *, content_json: bool = False) -> dict[str, str]:
+        headers: dict[str, str] = {}
+        if content_json:
+            headers["Content-Type"] = "application/json"
+        if self.api_key:
+            headers["Authorization"] = f"Bearer {self.api_key}"
+        return headers
+
+    def _verify_external_server(self) -> None:
+        """Verify an external llama-server URL is reachable and authorized at startup."""
+        health_req = urllib.request.Request(
+            f"{self.base_url}/health",
+            headers=self._auth_headers(),
+            method="GET",
+        )
+        try:
+            with urllib.request.urlopen(health_req, timeout=5.0) as resp:
+                if resp.status == 200:
+                    return
+        except urllib.error.HTTPError as exc:
+            if exc.code in {401, 403}:
+                raise PermissionError(
+                    f"External llama-server at {self.base_url} rejected credentials (HTTP {exc.code}). "
+                    "Pass --api-key or set PYRENOIA_API_KEY / [server].api_key in pyrenoia.toml."
+                ) from exc
+            if exc.code == 503:
+                raise ConnectionError(
+                    f"External llama-server at {self.base_url} is still loading its model (HTTP 503). Retry shortly."
+                ) from exc
+            # Some OpenAI-compatible proxies don't expose /health (404); fall through to /v1/models check
+            if exc.code != 404:
+                raise ConnectionError(
+                    f"External llama-server at {self.base_url}/health returned HTTP {exc.code}."
+                ) from exc
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            raise ConnectionError(
+                f"Could not connect to external llama-server at {self.base_url} ({exc}). "
+                "Verify the server is running and the host/port are reachable."
+            ) from exc
+
+        # Fallback reachability check via /v1/models when /health returned 404
+        models_req = urllib.request.Request(
+            f"{self.base_url}/v1/models",
+            headers=self._auth_headers(),
+            method="GET",
+        )
+        try:
+            with urllib.request.urlopen(models_req, timeout=5.0):
+                return
+        except urllib.error.HTTPError as exc:
+            if exc.code in {401, 403}:
+                raise PermissionError(
+                    f"External llama-server at {self.base_url} rejected credentials (HTTP {exc.code}). "
+                    "Pass --api-key or set PYRENOIA_API_KEY / [server].api_key in pyrenoia.toml."
+                ) from exc
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            raise ConnectionError(
+                f"Could not connect to external llama-server at {self.base_url} ({exc})."
+            ) from exc
 
     def _start_managed_server(
         self,
@@ -121,8 +188,11 @@ class LlamaServerAdapter:
             "--no-webui",
             "--log-verbosity",
             "1",
-            *extra_server_args,
         ]
+        if self.threads is not None and self.threads > 0:
+            cmd.extend(["--threads", str(self.threads)])
+        cmd.extend(extra_server_args)
+
         # Use a temp file instead of subprocess.PIPE so verbose server logs can never fill
         # the 64 KiB pipe buffer and deadlock long-running evaluation loops.
         self._stderr_file = tempfile.TemporaryFile()  # noqa: SIM115
@@ -158,7 +228,12 @@ class LlamaServerAdapter:
 
     def _query_server_metadata(self) -> None:
         try:
-            with urllib.request.urlopen(f"{self.base_url}/v1/models", timeout=5.0) as resp:
+            req = urllib.request.Request(
+                f"{self.base_url}/v1/models",
+                headers=self._auth_headers(),
+                method="GET",
+            )
+            with urllib.request.urlopen(req, timeout=5.0) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
                 models = data.get("data") or []
                 if models and isinstance(models[0], dict):
@@ -222,6 +297,8 @@ class LlamaServerAdapter:
             "temperature": float(max(0.0, temperature)),
             "stream": False,
         }
+        if self.cache_prompt:
+            payload["cache_prompt"] = True
         if temperature <= 0.0:
             payload["top_k"] = 1
         elif top_k > 0:
@@ -233,7 +310,7 @@ class LlamaServerAdapter:
         req = urllib.request.Request(
             f"{self.base_url}/v1/chat/completions",
             data=json.dumps(payload).encode("utf-8"),
-            headers={"Content-Type": "application/json"},
+            headers=self._auth_headers(content_json=True),
             method="POST",
         )
         with urllib.request.urlopen(req, timeout=self.request_timeout_s) as resp:

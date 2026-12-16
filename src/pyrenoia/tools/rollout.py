@@ -29,6 +29,7 @@ class RolloutTrace:
     tool_calls_total: int
     retrieved_doc_ids: set[str]
     cited_doc_ids: list[str]
+    thorough_retried: bool = False
 
 
 def _normalize_text(s: str) -> str:

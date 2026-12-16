@@ -144,7 +144,7 @@ class ResearchTUI:
             )
             print(
                 "Type a question, or /help for commands "
-                "(/think, /trace, /sources, /search, /docs, /calc, /examples, /quit)."
+                "(/clear, /history, /compact, /thorough, /config, /think, /trace, /sources, /search, /docs, /calc, /quit)."
             )
             return
 
@@ -155,7 +155,7 @@ class ResearchTUI:
         grid.add_row("Mode", f"{mode_tag}   |   [bold]Index:[/bold] {index_tag}")
         grid.add_row(
             "Commands",
-            "[dim]/think  /trace  /sources  /search <q>  /docs [f]  /calc <dsl>  /examples  /help  /quit[/dim]",
+            "[dim]/clear  /history  /compact  /thorough  /config  /sources  /search <q>  /docs  /calc  /help  /quit[/dim]",
         )
         self.console.print(Panel(grid, title="[bold white]pyrenoia Research Client[/bold white]", border_style="cyan"))
 
@@ -167,6 +167,11 @@ class ResearchTUI:
 
     def print_help(self) -> None:
         rows = [
+            ("/clear", "Clear conversation history and start a fresh research thread (also: /reset)"),
+            ("/history", "Inspect active conversation turns and estimated context tokens"),
+            ("/compact", "Compact current conversation history into <|notes|> working memory"),
+            ("/thorough", "Toggle multi-avenue abstention-retry mode on/off"),
+            ("/config", "Show resolved active client & server configuration"),
             ("/think", "Toggle displaying the model's <|think|> reasoning trace"),
             ("/trace", "Toggle displaying <|call|> tool & pyrenoia-DSL interactions"),
             ("/sources", "Inspect full retrieved/cited passages from the last answer"),
@@ -187,6 +192,42 @@ class ResearchTUI:
         tbl.add_column("Description")
         for cmd, desc in rows:
             tbl.add_row(cmd, desc)
+        self.console.print(tbl)
+
+    def print_config(self, cfg_dict: dict[str, Any]) -> None:
+        if not self.use_rich:
+            print("Active Configuration:")
+            for k, v in cfg_dict.items():
+                print(f"  {k:22s} = {v}")
+            return
+        tbl = Table(title="Resolved Client Configuration", border_style="cyan", show_header=True, header_style="bold cyan")
+        tbl.add_column("Setting", style="bold yellow", no_wrap=True)
+        tbl.add_column("Value")
+        for k, v in cfg_dict.items():
+            tbl.add_row(str(k), str(v))
+        self.console.print(tbl)
+
+    def print_history(self, history: list[dict[str, str]], est_tokens: int, ctx_size: int) -> None:
+        if not history:
+            self.print_info(f"[history] Empty (0 turns, ~{est_tokens}/{ctx_size} tokens).")
+            return
+        if not self.use_rich:
+            print(f"Conversation History ({len(history) // 2} turn(s), ~{est_tokens}/{ctx_size} tokens):")
+            for idx, m in enumerate(history, start=1):
+                snip = " ".join(m["content"].split())[:140]
+                print(f"  {idx:2d}. [{m['role']:9s}] {snip}")
+            return
+        tbl = Table(
+            title=f"Conversation History ({len(history) // 2} turn(s) · ~{est_tokens}/{ctx_size} tok)",
+            border_style="blue",
+            show_lines=True,
+        )
+        tbl.add_column("#", style="dim", justify="right", no_wrap=True)
+        tbl.add_column("Role", style="bold cyan", no_wrap=True)
+        tbl.add_column("Content")
+        for idx, m in enumerate(history, start=1):
+            snip = " ".join(m["content"].split())[:220]
+            tbl.add_row(str(idx), m["role"], snip)
         self.console.print(tbl)
 
     def print_docs(self, docs: list[dict[str, str]]) -> None:

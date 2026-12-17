@@ -4,10 +4,10 @@
 
 `pyrenoia-DSL` is a unified, 100% sandboxed, terse ASCII-functional language for **exact arithmetic, variable bindings, array pipelines, bounded recursion, symbolic algebra/calculus (SymPy), and formal forward-chaining logic (`prove`)**.
 
-It is designed as a single universal coprocessor for compact (`25M–125M`) cognitive cores and is wired transparently behind the canonical `calc(expr="...")` tool in [`executor.py`](../src/pyrenoia/tools/executor.py) — preserving `coregrad`'s minimal 4-tool interface (`search`, `read`, `calc`, `list_docs`).
+It is designed as a single universal coprocessor for compact cognitive cores and is wired transparently behind the canonical `calc(expr="...")` tool in [`executor.py`](../src/pyrenoia/tools/executor.py) — preserving `pyrenoia`'s minimal 4-tool interface (`search`, `read`, `calc`, `list_docs`).
 
 ```python
-from coregrad.tools.dsl import safe_dsl
+from pyrenoia.tools.dsl import safe_dsl
 
 safe_dsl("1..10 |> map(x -> x^2) |> sum")                    # "385"
 safe_dsl("let f(n) = if(n <= 1, 1, n * f(n - 1)); f(7)")     # "5040"
@@ -27,7 +27,7 @@ In byte-level BPE tokenizers, words inside English prose almost always begin wit
 prove([ x : quoril, quoril -> glorim, glorim -/> drelon ], x : drelon)
 ```
 
-In our Phase 5.1 ablations ([`EXPERIMENTS.md`](EXPERIMENTS.md) §3), BPE-aligned spacing used *fewer* tokens than tight `a->b` while lifting unseen-vocabulary logic accuracy by **`+34%` ID / `+20%` OOD**. The parser accepts both compact and spaced forms identically.
+In our ablations (see [`STUDY_GUIDE.md`](STUDY_GUIDE.md) §2), BPE-aligned spacing used *fewer* tokens than tight `a->b` while lifting unseen-vocabulary logic accuracy by **`+34%` ID / `+20%` OOD**. The parser accepts both compact and spaced forms identically.
 
 ---
 
@@ -220,7 +220,7 @@ prove([ clause_1, clause_2, ... ], entity : TargetPredicate)
 
 ## 9. End-to-End Tool-Protocol Examples
 
-How `coregrad` invokes `pyrenoia-DSL` inside the canonical tool protocol:
+How `pyrenoia` invokes `pyrenoia-DSL` inside the canonical tool protocol:
 
 ```text
 <|user|>What is the sum of squares of even numbers from 1 to 20?<|/user|>

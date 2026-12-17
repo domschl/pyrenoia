@@ -4,8 +4,8 @@
 
 [model]
 # Local GGUF file, Hugging Face model ID/dir, or leave unset to auto-discover runs/release_*/...q6_k.gguf
-# checkpoint = "runs/release_v1_0_0/pyrenoia-qwen3-4b-v1.0.0-q6_k.gguf"
-# adapter = "runs/qwen3_4b_sft"
+# checkpoint = "runs/release_v1_1_0/pyrenoia-qwen3-4b-v1.1.0-q6_k.gguf"
+# adapter = "runs/v1_1_0_qwen3_4b_sft"
 load_in_4bit = false
 
 [server]

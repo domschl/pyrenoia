@@ -1,296 +1,329 @@
-# The `coregrad` Study Guide
-## Building a Compact Cognitive Core LLM from Scratch on One 12 GB GPU
+# `pyrenoia` Fine-Tuning Study Guide
 
-This guide walks through every engineering and research choice in `coregrad` — **why** each technique was chosen, **where** it lives in the codebase, **what** we measured empirically on an RTX 4070 Ti (12 GB VRAM), and **where to go next** if you want to replicate or extend this work.
+> *A self-contained technical manual explaining how `pyrenoia` adapts a `4B` open-weights LLM (`Qwen/Qwen3-4B-Instruct-2507`) into a disciplined, zero-hallucination local research & symbolic-reasoning core on a single `12 GB` consumer GPU — grounded directly in the active codebase and empirical failure modes we solved along the way.*
 
-> See [`DATASETS.md`](DATASETS.md) for exact open dataset revisions/licenses and [`REFERENCES.md`](REFERENCES.md) for full academic citations.
-
----
-
-## Chapter 1 — The Cognitive Core Thesis & Hardware Budgeting
-**Code:** [`scripts/bench_gpu.py`](../scripts/bench_gpu.py) · [`plan/001_plan.md`](../plan/001_plan.md) · [`plan/002_plan.md`](../plan/002_plan.md)
-
-### Intuition
-Large frontier LLMs spend vast parameter capacity acting as lossy encyclopedias. On a single 12 GB GPU, trying to memorize Wikipedia inside a 125M-parameter model is a losing battle. The **Cognitive Core** strategy flips the objective:
-- Put **language fluency, planning, logical control flow, and tool orchestration** in the weights.
-- Keep **facts, books, notes, and exact arithmetic** outside the weights, accessed via crisp tools (`search`, `read`, `list_docs`, `calc`).
-
-### Hardware Math First (Measure Before Training!)
-A consumer Ada Lovelace RTX 4070 Ti has ~80 TFLOPS dense BF16 peak (with FP32 accumulation) and 11.68 GB usable VRAM. Before writing any training loop, we wrote [`bench_gpu.py`](../scripts/bench_gpu.py) and locked real throughput:
-
-| Model | Params | Seq Len | Micro-Batch | Act. Ckpt | Measured Throughput | Peak VRAM | Hours / 1B Tokens |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| `coregrad-12m` | 12.25M | 1024 | 16 | Off | ~370k tok/s | 2.9 GB | ~0.75 h |
-| `coregrad-45m` | 43.79M | 2048 | 8 | Off | 131k tok/s | 6.0 GB | 2.12 h |
-| `coregrad-125m` | 125.86M | 2048 | 4 | Off | 52.6k tok/s | 6.9 GB | 5.29 h |
-| `coregrad-125m` | 125.86M | 2048 | 8 | On | 43.0k tok/s | 4.3 GB | 6.46 h |
-
-**Lesson:** Always run a 60-second micro-benchmark first. At 52.6k tok/s, a 6B-token run on a 125M model takes ~31 hours — totally doable across 1–2 weekend sessions with crash-safe checkpointing.
-
-- **Further Study:** Hoffmann et al. (2022) *Chinchilla*; Austin et al. *How to Scale Your Model* (JAX Scaling Book).
-- **Try It:** Run `uv run python scripts/bench_gpu.py --sweep` on your own GPU to compute your exact token/hour budget.
+**Prerequisites:** Basic familiarity with PyTorch, Transformers, and LoRA. Every equation and design rule below links directly to its implementation in [`src/pyrenoia/`](../src/pyrenoia/) and [`scripts/`](../scripts/).
 
 ---
 
-## Chapter 2 — Tokenizer Design for Tiny Models *(Phases 1–5.2 Baseline → Superseded by Chapter 10 `coregrad-Byte`)*
-**Code:** [`src/pyrenoia/tokenizer/bpe.py`](../src/pyrenoia/tokenizer/bpe.py) · [`special_tokens.py`](../src/pyrenoia/tokenizer/special_tokens.py) · [`scripts/train_tokenizer.py`](../scripts/train_tokenizer.py)
+## 1. Architecture of a Compact Cognitive Core
 
-> **Progression Note:** Chapters 2–7 document the `16k` BPE baseline that validated Gates 1–3 and `coregrad-DSL` in English. In Phase 5.3 ([Chapter 10](#chapter-10--beyond-bpe-self-learned-utf-8-dynamic-patching-h-net--multilingual-capacity-scaling) and [`docs/ARCHITECTURE.md`](ARCHITECTURE.md)), we replaced fixed BPE entirely with **raw UTF-8 H-Net dynamic patching (`V=288`)**, eliminating the multilingual vocabulary tax while matching or beating our best BPE checkpoints.
+A `4B`-parameter model cannot reliably memorize an encyclopedia or mentally execute 12-step arithmetic and formal deduction without error. `pyrenoia` treats the neural model not as a knowledge database, but as a **cognitive core** whose weights are spent on three things: language comprehension, disciplined tool routing, and faithful synthesis of verified observations.
 
-### Why 16,384 Vocab (Not 50k or 128k)?
-An embedding matrix has $V \times d_{\text{model}}$ parameters. At $d_{\text{model}} = 768$:
-- $V = 50{,}000 \rightarrow 38.4\text{M}$ embedding params (~30% of a 125M model, and >100% of a 30M model!).
-- $V = 16{,}384 \rightarrow 12.6\text{M}$ embedding params — AND cuts the final softmax logit tensor VRAM by 3×!
+```text
+User Question (+ Session History)
+        │
+        ▼
+┌────────────────────────────────────────────────────────────────────┐
+│  Cognitive Core: Qwen/Qwen3-4B-Instruct-2507 + QLoRA Fine-Tune    │
+│  (GGUF Q6_K via llama-server · 3.08 GiB disk · 115 tok/s decode)  │
+└───────────────┬────────────────────────────────┬───────────────────┘
+                │ <|call|>...<|/call|>           │ Final cited answer
+                ▼                                │ or calibrated abstention
+┌─────────────────────────────────────┐          ▼
+│  Deterministic 4-Tool Coprocessor   │   Verified Output (`0` hallucinated
+│  src/pyrenoia/tools/executor.py     │   citations across 680 locked tasks)
+│                                     │
+│  1. search(query, k=4) ──► Hybrid   │
+│     • google/embeddinggemma-2 256d  │
+│     • Script-aware SQLite FTS5 BM25 │
+│     • Reciprocal Rank Fusion (RRF)  │
+│  2. read(doc_id, start, length)     │
+│  3. list_docs(filter)               │
+│  4. calc(expr) ──► pyrenoia-DSL     │
+│     • AST evaluator + SymPy + prove │
+└─────────────────────────────────────┘
+```
 
-We trained both 16k and 32k byte-level BPE tokenizers on 160 MB of balanced public text and compared **bytes per token** (higher = better compression):
+### Why Pretrained `4B` + Offloading Wins on Consumer Hardware
 
-| Domain | `vocab=16,384` | `vocab=32,768` | 32k Gain |
-| :--- | :---: | :---: | :---: |
-| `edu-en` (web English) | **4.036 B/tok** | 4.348 B/tok | +7.7% |
-| `cosmo` (textbooks) | **4.227 B/tok** | 4.424 B/tok | +4.7% |
-| `code-starcoder` | **2.977 B/tok** | 3.226 B/tok | +8.4% |
-| `finemath` | **3.294 B/tok** | 3.461 B/tok | +5.1% |
-| `tool-dsl` | **3.029 B/tok** | 3.285 B/tok | +8.5% |
-
-16k already exceeds 4.0 bytes/token on English prose for a tiny fraction of the parameter cost.
-
-### Two Subtle Tokenizer Wins Built In from Day 1
-1. **Single-digit splitting (`\p{N}` in `PRETOKENIZER_REGEX`):** Forces `1979` to tokenize as `["1", "9", "7", "9"]` instead of arbitrary multi-digit chunks like `["19", "79"]`. This makes numeric reasoning and `calc(expr)` arguments far cleaner for small models.
-2. **32 Reserved Special Tokens (`IDs 0..31`):** `<|think|>`, `<|call|>`, `<|result|>`, `<|cite|>`, etc. exist as native single tokens from the first pretraining step, so we never need to resize embeddings during post-training.
-
-- **Further Study:** Karpathy's *Let's build the GPT Tokenizer* lecture; Hugging Face `tokenizers` library docs.
-- **Try It:** Re-train a 4,096 or 8,192 vocab tokenizer and compare BPB on a 12M model (a classic Gate 3 essentialization experiment!).
-
----
-
-## Chapter 3 — Data Curation, Deduplication & Tokenizer-Agnostic BPB
-**Code:** [`src/pyrenoia/data/sources.py`](../src/pyrenoia/data/sources.py) · [`pack.py`](../src/pyrenoia/data/pack.py) · [`loader.py`](../src/pyrenoia/data/loader.py) · [`src/pyrenoia/eval/bpb.py`](../src/pyrenoia/eval/bpb.py)
-
-### Key Design Choices
-1. **Quality over Volume:** Mixing `fineweb-edu` (45%), `cosmopedia` textbooks (25%), `starcoderdata` (17%), and `finemath` (13%) packs dramatically more reasoning structure per token than raw web crawls.
-2. **Separate Domain Shards + Dynamic Mixture Loader:** Instead of baking one fixed mixture into giant files, each domain is packed into its own memory-mapped `uint16` shards (`data/shards/<domain>/*.bin`). [`MixtureDataLoader`](../src/pyrenoia/data/loader.py) mixes domains dynamically at runtime — letting you adjust domain weights for annealing or ablations in 1 second without re-tokenizing.
-3. **Zero Train/Val Leakage:** Validation hold-out is decided by a deterministic 64-bit `blake2b` hash of each normalized document *after* exact deduplication.
-4. **Why Bits-Per-Byte (BPB) Instead of Raw Loss?** Cross-entropy loss in nats/token depends on vocabulary size (a 4k vocab looks artificially "lower loss per token" than a 32k vocab because it predicts shorter pieces!). Converting to **BPB**:
-   $$\text{BPB} = \frac{\mathcal{L}_{\text{nats}}}{\ln(2) \cdot \text{bytes\_per\_token}}$$
-   gives a **100% fair, tokenizer-agnostic** metric across every model and vocabulary size.
-
-- **Further Study:** FineWeb-Edu technical report (`arXiv:2406.17557`); SmolLM2 data curation (`arXiv:2502.02737`).
+1. **World-model floor:** Earlier Epoch 1 experiments (archived under GitHub release [`v1.0.0`](https://github.com/domschl/pyrenoia/releases/tag/v1.0.0)) trained `33M–201M` models from scratch on `13.5B` tokens and hit an open-domain comprehension ceiling. Starting from `Qwen/Qwen3-4B-Instruct-2507` (Apache-2.0, `4.02B` params — selected via our 11-model zero-shot / 7-model LoRA bake-off in [`plan/001_finetune_plan.md`](../plan/001_finetune_plan.md)) provides broad multilingual fluency and strong instruction-following out of the box.
+2. **Zero-drift symbolic execution:** Arithmetic, rate/unit equations, array pipelines, symbolic algebra/calculus (SymPy), and formal forward-chaining logic (`prove(...)`) are offloaded through a single `calc(expr="...")` tool backed by the sandboxed `pyrenoia-DSL` interpreter ([`src/pyrenoia/tools/dsl.py`](../src/pyrenoia/tools/dsl.py), documented in [`docs/DSL_REFERENCE.md`](DSL_REFERENCE.md)).
+3. **External, auditable memory:** Documents live in a local hybrid index ([`src/pyrenoia/tools/retriever.py`](../src/pyrenoia/tools/retriever.py)) combining `google/embeddinggemma-2` truncated via Matryoshka Representation Learning (`256d`) with script-aware SQLite FTS5 BM25 (Latin/Cyrillic/Greek/Arabic word tokens + CJK character bigrams) fused via Reciprocal Rank Fusion (`RRF`). The entire runtime — `Q6_K` `4B` model + `4,096`-token KV cache + `EmbeddingGemma 2` + `209k` Simple Wikipedia FTS5 index — fits in **`4.70 GiB` co-resident VRAM**.
 
 ---
 
-## Chapter 4 — Modern Compact Transformer Architecture
-**Code:** [`src/pyrenoia/model/transformer.py`](../src/pyrenoia/model/transformer.py) (~250 lines)
+## 2. Protocol Design Without Vocab Surgery
 
-Every line of `PyrenoiaLM` reflects lessons from post-2023 LLM engineering:
-- **Pre-RMSNorm (`F.rms_norm`):** Faster and simpler than LayerNorm (no mean subtraction or bias).
-- **QK-Norm:** Applies RMSNorm to `Q` and `K` per head before dot-product attention — completely eliminates attention-logit blowup, letting us train stably with aggressive learning rates.
-- **RoPE (Rotary Position Embeddings):** Encodes relative position via complex rotations in `Q`/`K`, enabling clean context extension later.
-- **GQA (Grouped-Query Attention, 12 Q / 4 KV heads):** Cuts KV cache size 3× at inference with virtually zero quality loss.
-- **SwiGLU MLP (bias-free):** Consistently outperforms GELU/ReLU MLPs at matched parameter count.
-- **Deep-and-Narrow Geometry (`18 layers × d_model=768`):** Following *MobileLLM*, deeper narrow networks outperform shallow wide networks at ~100M scale on reasoning tasks.
-- **Tied Input/Output Embeddings + Flash SDPA + `torch.compile`:** Saves 12.6M params and fuses kernels automatically.
+A common mistake when fine-tuning open-weights models for tool use is calling `tokenizer.add_special_tokens(...)` and `model.resize_token_embeddings(...)`. Adding untrained token embeddings forces you to unfreeze `embed_tokens` and `lm_head` (blowing up VRAM and breaking standard LoRA checkpoints), risks silent ID mismatches during GGUF conversion, and degrades base-model priors.
 
-- **Further Study:** *MobileLLM* (`arXiv:2402.14905`); *GQA* (`arXiv:2305.13245`); *RoFormer* (`arXiv:2104.09864`).
+`pyrenoia` performs **zero vocabulary surgery**:
 
----
+- **Native chat template:** Every model uses its own Hugging Face chat template (`system` / `user` / `assistant`) via `HFModelAdapter.render_messages` ([`src/pyrenoia/hf/adapter.py`](../src/pyrenoia/hf/adapter.py)) and `llama-server`'s `/v1/chat/completions` endpoint ([`src/pyrenoia/hf/llama_server.py`](../src/pyrenoia/hf/llama_server.py)).
+- **Plain-text protocol markers:** All structured reasoning and tool boundaries are plain ASCII markers defined in [`src/pyrenoia/tools/protocol.py`](../src/pyrenoia/tools/protocol.py):
 
-## Chapter 5 — Muon Optimizer & WSD Learning-Rate Schedule
-**Code:** [`src/pyrenoia/train/optim.py`](../src/pyrenoia/train/optim.py) · [`schedule.py`](../src/pyrenoia/train/schedule.py) · [`trainer.py`](../src/pyrenoia/train/trainer.py)
+| Marker Pair | Role | Where It Appears |
+| :--- | :--- | :--- |
+| `<\|think\|>...<\|/think\|>` | Brief private planning step | Prefix of assistant turns |
+| `<\|call\|>...<\|/call\|>` | Exactly one tool invocation (`search`, `read`, `list_docs`, `calc`) | Assistant tool-request turn (generation stops on `<\|/call\|>`) |
+| `<\|result\|>...<\|/result\|>` | Deterministic tool output JSON / scalar | Subsequent `user` message injected by the harness |
+| `<\|notes\|>...<\|/notes\|>` | Compressed working memory with preserved citations | Emitted by compaction step (generation stops on `<\|/notes\|>`) |
+| `<\|cite\|>doc_id<\|/cite\|>` | Grounded document attribution | Inline inside assistant final answers and `<\|notes\|>` |
 
-### Why Muon Beat AdamW in Our Controlled A/B Test
-**Muon** applies Nesterov momentum followed by a 5-step quintic **Newton-Schulz orthogonalization** to 2D hidden weight matrices (keeping fused AdamW for embeddings and 1D norms). Intuitively, standard SGD/Adam updates are often dominated by a few high-variance singular directions; orthogonalizing the update matrix spreads learning evenly across all feature directions.
+### Stop-String Restoration in `LlamaServerAdapter`
 
-On our exact same 12M / 150M-token smoke benchmark (identical seed, batches, and schedule):
+OpenAI-compatible servers (including `llama-server`) **strip** the matched stop string from `choices[0].message.content`. If the model emits `<|call|>search(query="Voyager 1")<|/call|>` with `stop=["<|/call|>"]`, the HTTP response arrives truncated right before `<|/call|>`, which would break `parse_tool_call()`.
 
-| Metric | Fused AdamW | **Hybrid Muon + AdamW** | Delta |
-| :--- | :---: | :---: | :---: |
-| Final Train Loss | 3.3658 | **3.2949** | **-0.0709** |
-| Mean Validation BPB | 1.1415 | **1.1091** | **-0.0324 BPB** |
-| Peak VRAM / Wall Time | 2.91 GB / 7.4 min | **2.88 GB / 7.6 min** | Lower VRAM, +2.7% time |
+`_reattach_stop_string()` in [`src/pyrenoia/hf/llama_server.py`](../src/pyrenoia/hf/llama_server.py) restores stripped end tags deterministically using `stopping_word` (with a structural fallback checking for an unclosed `<|call|>` or `<|notes|>`). Always verify stop-string parity whenever wiring a new inference backend!
 
-### Why WSD (Warmup–Stable–Decay) Instead of Fixed Cosine?
-With a classic cosine schedule, you must commit to `total_tokens` upfront — extending a finished run requires awkward restarts. **WSD** stays at constant peak LR during the stable phase and only decays at the end. Saving milestone checkpoints along the stable plateau (`ckpt_step_020000.pt`) lets us branch new decay/annealing/mid-training runs from any point!
+### BPE-Aligned DSL Operator Spacing
 
-### Measured Pretraining Scaling Ladder (Gate 1)
-
-| Run | Params | Tokens | Mean Val BPB | `edu-en` BPB | `cosmo` BPB | `code` BPB | `finemath` BPB | Grammar (32) | 4-Way (24) |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| `12m_smoke_muon` | 12.25M | 150M | 1.1091 | 1.324 | 0.889 | 0.904 | 1.320 | 87.5% | 29.2% |
-| `45m_proto` | 43.79M | 1.5B | 0.8609 | 1.111 | 0.672 | 0.660 | 1.001 | 96.9% | 50.0% |
-| **`125m_base`** | **125.86M** | **6.0B** | **0.7371** | **0.990** | **0.543** | **0.561** | **0.854** | **93.8%** | **62.5%** |
-
-- **Further Study:** Keller Jordan's Muon blog; Moonshot AI *Moonlight* (`arXiv:2502.16982`); Hägele et al. *WSD Scaling* (`arXiv:2405.18392`).
+In byte-level BPE tokenizers, English prose words almost always begin with a leading space (`" quoril"`). Writing tight operators like `quoril->glorim` drops that leading space and forces a completely different tokenization of the second identifier. Padding `pyrenoia-DSL` operators with spaces (`quoril -> glorim`, `a + b`, `x |> sum`) lets the model copy unseen identifiers verbatim across BPE boundaries, which improved unseen-vocabulary logic accuracy by `+34%` ID / `+20%` OOD while using *fewer* tokens ([`docs/DSL_REFERENCE.md`](DSL_REFERENCE.md) §1).
 
 ---
 
-## Chapter 6 — Tool Protocol, Safe Sandboxing & Synthetic Environments
-**Code:** [`src/pyrenoia/tools/`](../src/pyrenoia/tools/) · [`src/pyrenoia/synthetic/`](../src/pyrenoia/synthetic/)
+## 3. Dataset Engineering & Shortcut Hygiene
 
-### Narrow DSL over Arbitrary Deep JSON
-A 125M model can become rock-solid on a **small, unambiguous 4-tool grammar**:
-- `search(query, k=3)` · `read(doc_id, start, length)` · `calc(expr)` · `list_docs(filter)`
-- Parsed strictly via Python's `ast.parse(..., mode="eval")` (zero `eval()` injection risk!) and wrapped in native special tokens (`<|think|>`, `<|call|>`, `<|result|>`, `<|cite|>`).
+Most failure modes in compact tool-use fine-tuning come from subtle **data shortcuts and distributional imbalances**, not from optimizer hyperparameters. Every major leap in `pyrenoia` (`v1.0.0` Stage 2.6 and `v1.1.0` Plan 002 Stage 3) came from auditing traces and fixing data hygiene in [`scripts/prepare_sft.py`](../scripts/prepare_sft.py).
 
-### Why Fictional-World Synthetic Data Matters
-If you test RAG on real Wikipedia facts (e.g., *"When was the Eiffel Tower built?"*), you cannot tell whether the model retrieved the fact or memorized it during pretraining. [`retrieval_gen.py`](../src/pyrenoia/synthetic/retrieval_gen.py) generates **procedural fictional libraries** with **strictly disjoint train and eval entity vocabularies** — forcing 0% parametric memorization and proving genuine 1-hop, 2-hop, retrieval+`calc`, and abstention capability!
+### Lesson 1: The `doc_id` Prefix Leak (`sqa_` / `squ_`)
 
-- **Further Study:** *ReAct* (`arXiv:2210.03629`); *Toolformer* (`arXiv:2302.04761`).
+In our early Plan 001 Stage 2 SFT run, answerable `SQuAD v2` documents had IDs prefixed `sqa_...` while unanswerable documents had IDs prefixed `squ_...`. Because `search()` returned `doc_id` inside `<|result|>`, the `4B` model learned a trivial classifier: *"if `doc_id` starts with `squ_`, abstain; otherwise answer."*
 
----
+On out-of-distribution `SQuAD v2` (which used neutral IDs), this caused **bimodal basin collapse**: the model either refused almost everything or answered unanswerable traps.
 
-## Chapter 7 — Packed Masked SFT & Verifiable RL (GRPO)
-**Code:** [`src/pyrenoia/train/sft.py`](../src/pyrenoia/train/sft.py) · [`src/pyrenoia/train/grpo.py`](../src/pyrenoia/train/grpo.py) · [`src/pyrenoia/tools/rollout.py`](../src/pyrenoia/tools/rollout.py)
+**Fix (`_neutral_doc_id` in `scripts/prepare_sft.py`):** Every document across answerable RAG, unanswerable RAG, multi-turn refinement, and multi-avenue abstention uses an indistinguishable randomized neutral ID (`d10000`–`d999999`, `p...`, `w...`). Removing the prefix leak immediately lifted `v1.0.0` `SQuAD v2` to `88%` Answerable EM / `78%` Unanswerable Abstain with `0` hallucinations.
 
-### Two Critical SFT Engineering Details
-1. **Strict Target Masking (`-100`):** During SFT, loss is computed **only** on assistant-generated tokens (`<|think|>`, `<|call|>`, final text, `<|eos|>`). Prompt (`<|system|>`, `<|user|>`) and tool output (`<|result|>`) tokens are masked to `-100` so the model never learns to hallucinate fake `<|result|>` blocks.
-2. **Sequence Packing (3× Speedup):** Our 153k SFT trajectories have a median length of 267 tokens (mean 520). Padding each to 2,048 wastes ~75% of GPU compute. Packing multiple conversations per row (with `bos` masked to `-100` at every boundary) cuts 2 full epochs from ~4 hours to **~50 minutes** on an RTX 4070 Ti.
+### Lesson 2: Multi-Turn History Loss Masking (`history_assistant`)
 
-### Verifiable RL (GRPO / RLVR) Without a Reward Model
-In [`grpo.py`](../src/pyrenoia/train/grpo.py), the model generates $G$ live multi-turn rollouts per task interacting with real `ToolExecutor` calls. Rewards are 100% programmatic:
-- `+0.2` valid tool syntax & execution, `+0.5` exact answer or calibrated abstention, `+0.2` valid grounded citation, `-0.5` hallucinated citation.
-Group-normalized advantages + PPO clipping + KL anchor optimize multi-step tool control directly.
+When building Phase 002 multi-turn refinement data ([`src/pyrenoia/synthetic/client_v2_gen.py`](../src/pyrenoia/synthetic/client_v2_gen.py)), our client prunes raw `<|result|>` dumps from completed turns so history looks like:
 
-### Measured Gate 2 Results & The "100% Synthetic Isn't Enough" Lesson
+```text
+user:      When was Nikola Tesla born?
+assistant: Nikola Tesla was born in 1856 <|cite|>w41820<|/cite|>.   <-- Turn 1 (completed)
+user:      In which village was he born?                             <-- Turn 2 (active)
+assistant: <|think|>...<|/think|><|call|>search(query="Nikola Tesla birthplace village")<|/call|>
+...
+```
 
-A core scientific lesson from `coregrad` is **always test out-of-distribution (OOD)** even when your held-out benchmark hits 100%.
+In our Stage 3 **Draft 1** run (`val_loss=0.1329`), Turn 1's pruned `assistant` message was stored with `role: "assistant"`, so the SFT loss **trained the model to emit a cited answer immediately after a `user` question with zero `search()` call!** At evaluation time, that single bug taught the model to skip `search()` on Turn 1 and **hallucinate `8` `doc_id`s**.
 
-1. **SFT v1** (80k narrow synthetic + 45k public tool + 30k `smol-smoltalk` *without* `DEFAULT_SYSTEM_PROMPT`) scored **100.0% across all 220 locked Gate 2 tasks** (disjoint fictional entities and numbers), yet failed an 8-prompt real-Markdown + chat OOD test:
-   - Called `search(...)` on pure chat (*"Hello! Who are you?"*) due to system-prompt shortcutting.
-   - Retrieved the right unseen Markdown file (`voyager.md` at Rank #1) but failed open-domain span extraction because synthetic docs shared one rigid bio layout.
-2. **SFT v2** fixed all three gaps by mixing **55k SQuAD v2** real Wikipedia RAG/abstention, **13.8k GSM8K** verified `calc` word problems, and **45k `smol-smoltalk`** with aligned `DEFAULT_SYSTEM_PROMPT` (plus BM25 stopword filtering & SQLite FTS5 `porter` stemming):
+**Fix (`history_assistant` in [`src/pyrenoia/hf/sft.py`](../src/pyrenoia/hf/sft.py)):**
+- Prior completed assistant turns use `role: "history_assistant"`.
+- `turns_to_chat_messages()` renders them identically as `{"role": "assistant", ...}` inside the chat template (preserving exact runtime conditioning), but marks `"trainable": False`.
+- `encode_chat_sft_example()` masks all `trainable=False` spans to **`-100`**, so gradients flow **only** through the active turn's `<|think|>`, `<|call|>`, and grounded final answer.
+- Result: hallucinated citations dropped from **`8 → 0`** across all `680` locked tasks, and `val_loss` improved from `0.1329 → 0.1077`.
 
-| Benchmark Tier | Metric | SFT v1 (`tools=ON`) | **SFT v2 (`tools=ON`)** | `tools=OFF` Baseline |
-| :--- | :--- | :---: | :---: | :---: |
-| **Locked Gate 2 Suite** *(220 disjoint tasks)* | Tool syntax validity | 100.0% (372/372) | **100.0% (377/377)** | 0.0% |
-| | Multi-step `calc` exact | 100.0% (100/100) | **100.0% (100/100)** | 0.0% |
-| | Grounded retrieval (1-hop, 2-hop, ret+calc) | 100.0% (90/90) | **94.4% (85/90)** | 0.0% |
-| | Grounded citations (hallucinated = 0) | 100.0% | **96.7% (0 halluc.)** | 0.0% |
-| | Calibrated abstention | 100.0% (30/30) | **100.0% (30/30)** | 0.0% |
-| **OOD Stress Test** *(real MD + chat)* | Clean no-tool chat routing | 0/2 (spurious calls) | **2/2 (100%)** | — |
-| | Unseen MD retrieval + grounded citation | 0/3 (looped) | **3/3 cited (`d0005`, `d0003`, `d0004`)** | — |
-| **Held-Out SQuAD v2 Val** *(100 real tasks)* | Target doc retrieved & cited (0 halluc.) | — | **80.0% (40/50)** | — |
-| | Exact open-domain answer span match | — | **28.0% (14/50)** | — |
-| | Adversarial unanswerable abstention | — | **16.0% (8/50)** | — |
-| **Held-Out GSM8K Test** *(50 human problems)* | Valid `calc(expr)` syntax | — | **100.0% (186/186)** | — |
-| | Multi-step free-form exact match | — | **2.0% (1/50)** | — |
+### Lesson 3: Answer vs. Abstain Calibration & Retrieval-`k` Consistency
 
-**Key takeaway:** At 125M parameters trained from scratch on one 12 GB GPU, the cognitive core already masters **tool syntax (100% even on unseen GSM8K)**, **structured multi-step tool chains (94–100%)**, **no-tool chat routing**, and **faithful document citation (80% on unseen Wikipedia with 0 hallucinated citations)** — while fine-grained OOD span extraction (28% SQuAD v2), adversarial abstention (16%), and 4–6 step free-form GSM8K word problems mark the exact frontier where **RLVR (GRPO)** and **Phase 4 looped/latent-memory architectures** can push next.
+Three quieter data bugs also surfaced in Stage 3 Draft 1 and are now enforced as invariants in [`scripts/prepare_sft.py`](../scripts/prepare_sft.py):
 
-### Measured Stage 2C GRPO (RLVR) Ablation — A Textbook Lesson in Reward Calibration
+1. **Uniform `search_k = 4`:** Mixing `k=3` SQuAD examples with `k=4` Phase 002 examples taught the model inconsistent passage expectations. Standardizing `k=4` across both training data and `ClientConfig.search_k` stabilized retrieval behavior.
+2. **Answer vs. Abstain Pareto balance:** Stacking positive recovery trajectories (`p2_recovery_*`) on top of answerable SQuAD without matching negative multi-avenue abstention (`p2_multi_abstain`) pushed the answer-to-abstain ratio to `~3.5:1` and collapsed SQuAD Unanswerable accuracy to `6%`. Rebalancing to `1:1` SQuAD (`2,500` ans / `2,500` unans) plus `1,200` multi-avenue recovery vs. `1,000` multi-avenue abstain + `1,000` entity-matched abstain restored calibrated abstention (`0` hallucinations) while lifting multi-turn follow-up accuracy from `54.2% → 87.5%`.
+3. **Stratified math quotas:** Sampling a single pooled math bucket allowed `7,473` `GSM8K` rows to crowd out procedural `calc` tasks (`104` rows), dropping Gate 2 `calc` from `100% → 92%`. Explicit stratification (`600` procedural `calc` + `200` `SVAMP` + `900` `GSM8K`) restored Gate 2 `calc` to **`100.0%`** while lifting OOD `GSM8K` to **`64.0%`**.
 
-Running online GRPO (`group_size=6`, 200 steps, ~18 min on RTX 4070 Ti) directly on SQuAD v2 + multi-hop retrieval + `calc` produced a classic, illuminating RL result on a 60-task held-out SQuAD v2 validation split (`30` answerable + `30` adversarial unanswerable) alongside our 220-task Gate 2 suite:
+### Current `v1.1.0` Training Mixture (`21,821` train / `608` val)
 
-| Policy | SQuAD Ans (30) | SQuAD Cite (30) | SQuAD Adv. Abstain (30) | Gate 2 Abstain (30) | Gate 2 Calc / Multi-Hop | Behavior Observed |
-| :--- | :---: | :---: | :---: | :---: | :---: | :--- |
-| `sft_v2` (step 0) | 23.3% | 76.7% | **23.3%** | 100.0% | 100% / 94.4% | Balanced baseline |
-| `grpo_v1` *(abstain EV > answer EV)* | 0.0% | 6.7% | **86.7%** | — | — | **Reward hack #1 ("always abstain")** caught at step 40 |
-| **`grpo_v2`** *(calibrated EV + hmean guard)* | **26.7%** *(+3.4%)* | **90.0%** *(+13.3%)* | 0.0% | **100.0%** | **100% / 94.4%** | **+13.3% unseen citation & 100% clear abstention**, while refusing to abstain on subtle adversarial traps |
+Every trajectory is verified before writing by `_audit_record()` in [`scripts/prepare_sft.py`](../scripts/prepare_sft.py) (checking tool syntax, confirming every `<|cite|>` exists in prior `<|result|>` or `history_assistant` turns, and enforcing `_EVAL_BLACKLIST_TERMS` disjointness against both `eval_real_research.py` and `eval_client_robustness.py`):
 
-**What this teaches practitioners about small-model RLVR:**
-1. **RLVR amplifies capabilities that already have signal:** On unseen Wikipedia citation and answer extraction, `grpo_v2` improved faithful target-doc citation from **76.7% → 90.0%** (+13.3%, zero hallucinated citations) and answer match from **23.3% → 26.7%**, while preserving **100% (380/380) tool syntax**, **100% (100/100) `calc`**, **94.4% multi-hop retrieval**, and **100% (30/30) clear missing-entity abstention**.
-2. **RLVR cannot conjure discrimination above model capacity:** On subtle SQuAD v2 *adversarial* traps (same entity, subtle factual mismatch), a 125M policy lacks reliable separation — so RL collapses to whichever constant action has higher expected reward (*always abstain* in v1; *never abstain on traps* in v2). Using **harmonic-mean checkpoint selection** protects `best.pt` automatically against one-sided collapse.
-
-- **Further Study:** *DeepSeekMath / GRPO* (`arXiv:2402.03300`); *DeepSeek-R1* (`arXiv:2501.12948`); *SQuAD v2* (`arXiv:1806.03822`).
+| Category | Train Examples | Purpose |
+| :--- | ---: | :--- |
+| Neutral-ID `SQuAD v2` (Answerable / Unanswerable) | `2,500` / `2,500` | Grounded extractive QA & strict abstention (`k=4`) |
+| `pyrenoia-DSL` + Open-Vocab Formal Logic (`prove`) | `2,800` / `800` | Pipelines, recursion, SymPy algebra/calculus, Horn/exclusion deduction |
+| Live-Style Simple Wiki 1-Hop & 2-Hop+`calc` | `2,500` | Multi-document synthesis + symbolic arithmetic |
+| Stratified Math (`calc` / `GSM8K` / `SVAMP`) | `600` / `900` / `200` | Word-problem decomposition into `calc(expr=...)` |
+| Entity-Matched Abstention + Gate 2 Retrieval | `1,000` / `1,000` | Distractor-heavy unanswerable & exact-span retrieval |
+| Direct No-Tool Chat (`smol-smoltalk` + Conceptual QA) | `1,500` / `450` | General conversation without spurious `search()` calls |
+| `<\|notes\|>` Compaction Pairs (Distill + Answer) | `1,500` | Working-memory compression preserving exact citations |
+| Phase 002 Multi-Turn Refinement (`history_assistant` masked) | `1,400` | Anaphora resolution, disambiguation, cross-turn `calc` |
+| Phase 002 Multi-Avenue Recovery (`reformulate` / `read` / `list_docs`) | `1,200` | Recovering from weak/truncated first search hits |
+| Phase 002 Multi-Avenue Abstention (2 searches → abstain) | `1,000` | Negative counterpart preventing over-compliance on retries |
 
 ---
 
-## Chapter 8 — Hybrid Retrieval (`EmbeddingGemma 2` + SQLite FTS5 BM25)
-**Code:** [`src/pyrenoia/tools/retriever.py`](../src/pyrenoia/tools/retriever.py) · [`src/pyrenoia/app/cli.py`](../src/pyrenoia/app/cli.py)
+## 4. Harness–Training Lockstep & `<|notes|>` Compaction
 
-### Why Hybrid Beats Either Alone
-- **Dense Semantic Vectors (`google/embeddinggemma-2`, Apache-2.0, MRL 256d):** Understands paraphrases and conceptual queries (*"monetary crisis"* matching *"currency collapse"*). Loading only the ~270M text backbone takes ~550 MB BF16.
-- **Sparse Lexical BM25 (SQLite FTS5):** Nails exact entity names, catalog codes (`ALD-59`), dates, and rare identifiers where dense embeddings can blur neighbors.
-- **Reciprocal Rank Fusion (RRF):** Combines both rankings via $\sum_r \frac{1}{60 + \text{rank}_r(d)}$ — parameter-free, immune to score-scale mismatch, and ~15 lines of code.
-- **Context-Aware Chunk Sizing:** Chunks are sized to ~1,000 chars (~250 tokens) so `k=3` hits take ~750 tokens, leaving plenty of working room inside a 2,048-token context window.
+A fine-tuned tool-use model is only as reliable as the **exact match** between its training serialization and its inference harness.
 
-- **Further Study:** Robertson & Zaragoza *BM25* (2009); Cormack et al. *RRF* (2009); Kusupati et al. *Matryoshka Representation Learning* (`arXiv:2205.13147`).
-
----
-
-## Chapter 9 — Phase 4 & 5 Empirical Milestones (Summary)
-All Phase 4 & 5.1–5.2 experiments are documented in full in [`docs/EXPERIMENTS.md`](EXPERIMENTS.md) and [`docs/DSL_REFERENCE.md`](DSL_REFERENCE.md):
-1. **Latent Memory Bridge (Phase 4B):** Learned Layer-18 `LatentQueryHead` hit `79.8% R@5` (`0` search tokens); retrofitted zero-init cross-attention was falsified by the `SHUFFLED` control (`Δ_causal ≈ 0`); precomputed GQA KV-bank injection achieved massive zero-training causal transfer (`Δ = −0.784 BPB` at `k=4`).
-2. **Looped Outer-GRU Core & Muon Stability (Phases 4A & 4C):** Fixing Muon aspect scaling (`sqrt(max(1, m/n))` + full WD) and introducing Huginn-style **`2` prelude + `4×3` Outer-GRU Depth-RNN + `2` coda** (`coregrad-32m-looped16-gru`, `33.04M`) halved sampled repetition (`18%` vs dense `36.5%`), beat `45m-dense` BPB (`0.847` vs `0.861`), and followed an exact Ornstein-Uhlenbeck weight-RMS law (`wRMS_eq ≈ 0.190 * sqrt(muon_lr / wd)`).
-3. **`coregrad-DSL` & Interleaved WSD (Phases 5.1 & 5.2):** BPE-aligned operator spacing (`a -> b`) restored exact token-ID copying (`+34%` ID / `+20%` OOD on unseen logic), and 50/50 interleaved masked WSD decay on `32m-looped16-gru` (`3.5B` tok) hit **perfect `100/100/100/100(0h)/100` Gate 2**, **`98.8%` locked `coregrad-DSL`** (`95%` unseen-vocab `prove()`), and `0.862` BPB with minimal forgetting.
+1. **Exact formatting lockstep:** `turns_to_chat_messages()` in [`src/pyrenoia/hf/sft.py`](../src/pyrenoia/hf/sft.py) and `run_harness_rollout()` in [`src/pyrenoia/harness/runner.py`](../src/pyrenoia/harness/runner.py) share the exact same system prompt (`DEFAULT_SYSTEM_PROMPT`), plain-text tags, JSON `SearchHit.to_compact_dict()` schema (including `span` and `total_chars`), and alternating `user` / `assistant` turn structure.
+2. **Pruning completed turns (`append_session_turn`):** Inside `pyrenoia chat` ([`src/pyrenoia/app/cli.py`](../src/pyrenoia/app/cli.py)), only `(user_question, assistant_final_answer_with_citations)` is appended to `history` after a turn finishes. Raw multi-kilobyte `<|result|>` JSON blobs from previous turns are discarded so a `4,096`-token window lasts across many follow-up questions instead of saturating after turn 2.
+3. **History-aware `<|notes|>` compaction ([`src/pyrenoia/harness/compaction.py`](../src/pyrenoia/harness/compaction.py)):**
+   - **Mid-turn compaction (`compact_messages_with_agent`):** When a single multi-hop query exceeds `compact_tokens` (default `2,600`), the harness asks the model to distill all verified facts and `<|cite|>doc_id<|/cite|>` tags into `<|notes|>...<|/notes|>` (stopping on `<|/notes|>`). Critically, it tracks `current_user_index` so `[system_prompt, active_user_question, notes_block]` is preserved even when prior conversation turns sit before the active question.
+   - **Between-turn compaction (`compact_history_with_agent`):** Triggered manually via `/compact` or automatically in interactive chat once rolling history reaches `85%` of `compact_tokens`, collapsing prior turns into a single verified working-memory pair.
+   - **Zero-hallucination verification:** `verify_compaction_citations()` audits every `<|cite|>` in `<|notes|>` against `session_retrieved_docs`; our locked 6-task compaction probe scores **`100%` answer retention / `100%` citation retention / `0` hallucinations**.
+4. **Opt-in `--thorough` abstention-retry gate ([`src/pyrenoia/harness/runner.py`](../src/pyrenoia/harness/runner.py)):** When `--thorough` (or `/thorough`) is enabled and the model abstains after only **1** `search(...)` call with `>= 2` tool turns remaining, the harness injects a single deterministic nudge inviting one alternative search phrasing, `list_docs(filter=...)`, or `read(...)`. A strict **1-nudge cap** prevents loops while preserving `0` hallucinations.
 
 ---
 
-## Chapter 10 — Beyond BPE: Self-Learned UTF-8 Dynamic Patching (H-Net) & Multilingual Capacity Scaling
-**Code:** [`src/pyrenoia/model/hnet.py`](../src/pyrenoia/model/hnet.py) · [`src/pyrenoia/tokenizer/byte_tok.py`](../src/pyrenoia/tokenizer/byte_tok.py) · [`scripts/train_byte.py`](../scripts/train_byte.py) · **Full Diagram:** [`docs/ARCHITECTURE.md`](ARCHITECTURE.md)
+## 5. Single-GPU QLoRA SFT & On-Policy GRPO Mechanics
 
-### 10.1 Why BPE Creates a Multilingual Usability Trap
-Once a `~25M` non-embedding `2+4×3+2` Outer GRU trunk proves sufficient as a cognitive core, the natural next step is supporting **real-world multilingual libraries**. However, subword BPE tokenizers impose two severe constraints:
-1. **The "Uncanny Valley" of Fixed Vocabularies:** Any fixed multilingual BPE between *one language* and *all languages* still misses the specific languages real users need (e.g., Polish, Finnish, Czech, Hebrew, Korean, Tibetan, Sanskrit). Expanding a BPE vocabulary later requires resizing the embedding matrix and **retraining from scratch**.
-2. **Massive Embedding Tax & Boundary Aliasing:** Covering 6–8 writing systems with BPE consumes `33M–67M` parameters just in the `65k–131k` embedding/softmax table (larger than the entire reasoning trunk!), while space-sensitive byte-level BPE splits identical identifiers differently after operators (`"treldon->plendor"` vs `" treldon -> plendor"`).
+### 5.1 QLoRA SFT (`src/pyrenoia/hf/sft.py` & `scripts/train_sft.py`)
 
-### 10.2 Why Fixed-Stride Byte Compression Fails — and How `PyrenoiaByteLM` Solves It
-Naive raw-UTF-8 byte models lose `~4×` effective context length (`2,048` bytes ≈ only `~500` tokens), while **fixed-stride 1D convolutions** (e.g., stride-4 chunking) suffer from **phase-shift aliasing** (shifting input by 1 byte scrambles every 4-byte chunk) and non-autoregressive decompression blur.
+Training a `4.02B` model in full BF16 AdamW requires `> 32 GiB` VRAM. `pyrenoia` fits comfortably inside **`7.48 GiB` peak VRAM** on a single `12 GB` RTX 4070 Ti via:
 
-Modern dynamic patching architectures solve both problems:
-- **BLT (Byte Latent Transformer, Meta AI 2024):** Uses a small frozen byte LM's next-byte entropy spikes $H(b_t \mid b_{<t})$ to start variable-length patches dynamically (~4.5–6 bytes/patch).
-- **H-Net + Outer-GRU (`PyrenoiaByteLM`, building on Hwang, Wang & Gu 2025):** Eliminates the frozen entropy model and learns chunk boundaries **100% end-to-end via gradients** (see full diagram in [`docs/ARCHITECTURE.md`](ARCHITECTURE.md)):
-  1. **Raw UTF-8 + 32 Protocol Tokens (`V=288`) & Residual-Init Causal `Conv1d(k=4)`:** Reads raw UTF-8 bytes (`0..255`) + `32` special protocol slots (`256..287`) = **`288` total vocab (`0.26M` tied emb params at `d=896`, only `0.35%` of the model)**. A lightweight residual-scaled causal depthwise `Conv1d(k=4)` fuses 2–4 byte UTF-8 multi-byte characters natively before local attention.
-  2. **Local Byte Encoder (`2` sliding-window causal layers, `W=256`, `FlexAttention`, uniform `d_byte == d_core`):** Runs in $O(L \cdot W)$ time with QK-Norm, GQA, and SwiGLU. Keeping `d_byte == d_core` avoids projection bottlenecks and enables **free zero-shot `4,096 B → 8,192 B` context extrapolation**.
-  3. **Cosine-Similarity Boundary Router + Entropy-Adaptive Constant-Bits/Chunk Loss:** Computes $p_t = \frac{1}{2}\left(1 - \frac{q_t^\top k_{t-1}}{\|q_t\|\|k_{t-1}\|}\right)$ between consecutive byte states (`p_0 = 1`), emitting a discrete boundary $b_t = \mathbb{1}[p_t \ge 0.5]$ whenever semantics shift. On unmasked pretraining replay, our **Entropy-Adaptive** ratio target $N_{\text{target}}(\text{seq}) = \mathrm{clamp}(5.8 / \mathrm{BPB}_{\text{seq}}, 2.5, 10.0)$ (0 extra params!) equalizes information density across wildly different UTF-8 scripts (`bo = 6.05 B/chk`, `zh = 2.54 B/chk`, `4.08–4.84 Bits/Chunk` across 7 scripts) with zero throughput penalty, while an SFT-mask guard keeps assistant-masked trajectories on crisp `target_ratio = 4.5`. `chunk_bucket = 64` + train-only `--compile-blocks` adds `+40–51%` speed and cuts VRAM `−2–3 GB`.
-  4. **Global `4×3` Shared Outer-GRU Core:** Runs strictly at **chunk resolution** — our exact language-agnostic cognitive core (`12` effective global layers, zero loop attractors).
-  5. **Parallel $O(\log M)$ Causal EMA Scan + Straight-Through Upsampler:** Runs a causal chunk-level EMA $\tilde{z}_m = p_{t_m} z_m + (1 - p_{t_m})\tilde{z}_{m-1}$ in parallel $O(\log M)$ GPU ops, broadcasts $\tilde{z}_{c(t)}$ back to byte resolution, and multiplies by a straight-through confidence gate $g_t = \mathrm{STE}(p_t b_t + (1 - p_t)(1 - b_t))$ plus an encoder residual skip.
-  6. **Local Byte Decoder (`2` sliding-window causal layers → tied `288`-way softmax):** Autoregressively predicts exact UTF-8 bytes with zero phase aliasing, exact tokenizer-agnostic loss $\mathrm{BPB} = \mathcal{L}_{\mathrm{CE}} / \ln 2$, and a zero-cost UTF-8 state-machine validity mask during sampling.
+- **4-bit NF4 base weights:** `BitsAndBytesConfig(load_in_4bit=True, bnb_4bit_quant_type="nf4", bnb_4bit_use_double_quant=True, bnb_4bit_compute_dtype=torch.bfloat16)` in [`src/pyrenoia/hf/adapter.py`](../src/pyrenoia/hf/adapter.py).
+- **All-linear LoRA:** `r=32, alpha=64, lora_dropout=0.05, target_modules="all-linear"` (`q_proj`, `k_proj`, `v_proj`, `o_proj`, `gate_proj`, `up_proj`, `down_proj`) — `~66M` trainable parameters (`1.6%` of total weights).
+- **Gradient checkpointing + accumulation:** `batch_size=1, grad_accum=16` (effective batch `16`), `max_seq_len=2048`, cosine LR schedule (`lr=1.5e-4`, `5%` warmup), `1,360` steps (`~1` epoch over `21,821` examples, `~40 min` wall-clock on RTX 4070 Ti).
+- **Exact character-offset `-100` loss masking:** In `encode_chat_sft_example()`, we render the full conversation once, locate every `trainable=True` assistant message (plus its closing EOS/turn marker) by character offset, and map those spans onto token indices via `return_offsets_mapping=True`. Every `system`, `user`, `<|result|>`, and `history_assistant` token is masked to `-100`.
 
-### 10.3 Measured Multilingual Capacity Scaling Law (Stage 0)
-Removing BPE removes *vocabulary* lock-in, but model weights still follow a finite **capacity-interference law** across $K_{\mathrm{eff}}$ distinct language/script clusters:
+### 5.2 Dual-Adapter KL-Regularized GRPO (`src/pyrenoia/hf/grpo.py` & `scripts/train_grpo.py`)
 
-$$\mathrm{BPB}_i(N, D_i, K_{\mathrm{eff}}) \;\approx\; L_\infty \;+\; \left(\frac{N_0}{N \,/\, K_{\mathrm{eff}}^{\,\gamma}}\right)^{\alpha} \;+\; \left(\frac{D_0}{D_i}\right)^{\beta}, \qquad N^*(K_{\mathrm{eff}}) \;\approx\; N_{\mathrm{EN}} \cdot K_{\mathrm{eff}}^{\,\gamma}$$
+`pyrenoia` retains an on-policy **Group Relative Policy Optimization (GRPO / RLVR)** trainer that executes live multi-turn rollouts inside `run_harness_rollout()` with programmatic rewards (`score_grpo_task()`):
 
-Running a controlled **`3 × 3` grid** (`14.14M / 25.60M / 54.72M` × `K ∈ {1 (EN), 2 (EN+DE), 4 (EN+RU+AR+ZH)}` at matched `150 MB`/lang UTF-8, [`EXPERIMENTS.md §5.3`](EXPERIMENTS.md)) pinned down the real empirical exponents:
-- **Same-script addition (`EN → EN+DE`): $\gamma_{\text{same}} \approx 0.0\text{–}0.15$** — adding German actually *improved* English BPB by `−0.11` to `−0.13 BPB` via positive transfer!
-- **Cross-script addition (`1 → 4` disjoint scripts): $\gamma_{\text{script}} \approx 0.35$** — `25.6M` pinched by `+0.054 BPB` on English when stretched across 4 scripts, whereas **`54.72M` (`d=768`, `5.28 GB` VRAM)** erased interference completely (`en = 1.515 vs 1.512`) and produced 100% valid 4-script UTF-8.
-- **Right-Sized Flagship (`74.73M`, `d=896`):** Scaling one step above `55M` leaves generous headroom for **6 disjoint scripts / 9 languages** plus `code`/`finemath`/`cosmo` reasoning anchors and future continual expansion — all inside `6.3–7.2 GB` VRAM on a single 12 GB GPU.
-
-### 10.4 Flagship `coregrad-75m-byte v1.0` Validation (Stages 1–2 + Polish)
-Trained on 100% public UTF-8 data (`8.0 GB` flat WSD plateau + `1.50 GB` `8 KB` 50/50 interleaved decay + `31.7-min` doc-ID-diverse polish, [`EXPERIMENTS.md §5.6`](EXPERIMENTS.md)), one single `74.7M` tokenizer-free core achieved:
-- **`1.0177` 12-domain `8 KB` mean BPB** (zero forgetting across all 9 languages + code/math/textbooks; record-low `24%` greedy rep4),
-- **Perfect `100.0%` Gate 2** across all 5 metrics (`372/372` syntax, `100/100` calc, `90/90` retrieval, `100%` cite with `0` halluc., `30/30` abstention),
-- **`95.6%` (`153/160`) locked `coregrad-DSL`** (`100%` bindings/pipelines/SymPy, `82.5%` unseen-vocab `prove()`),
-- **All-time project OOD records:** **`12.0%` GSM8K (`100%` syntax)**, **`28.0%` SQuAD EM**, **`52.0%` SQuAD unanswerable abstention**, and **`46.0%` (`1h`) SQuAD target citation** (unlocked by `--randomize-doc-ids` breaking the `d0xx` byte-copy prior!).
-
-- **Further Study:** Pagnoni et al. *Byte Latent Transformer (BLT)* (`arXiv:2412.09871`); Hwang, Wang, & Gu *Dynamic Chunking for End-to-End Hierarchical Sequence Modeling (H-Net)* (`arXiv:2507.07955`); Conneau et al. *Unsupervised Cross-lingual Representation Learning at Scale* (`arXiv:1911.02116`); Fernandes et al. *Scaling Laws for Multilingual Neural Machine Translation* (`arXiv:2302.09650`).
+- **Dual-adapter zero-copy KL reference:** Loading two copies of a `4B` model would exceed `12 GB` VRAM. Instead, `train_hf_lora_grpo()` loads the NF4 base model **once** and attaches two LoRA adapters:
+  - `"default"` (`is_trainable=True`) — the active policy $\pi_\theta$
+  - `"ref"` (`is_trainable=False`) — a frozen clone of the SFT adapter $\pi_{\text{ref}}$
+  Switching between `peft_model.set_adapter("default")` and `peft_model.set_adapter("ref")` computes the unbiased `k3` KL divergence $\mathrm{KL}(\pi_\theta \| \pi_{\text{ref}}) = \exp(\log \pi_{\text{ref}} - \log \pi_\theta) - (\log \pi_{\text{ref}} - \log \pi_\theta) - 1$ at virtually zero extra VRAM.
+- **Group advantage & why zero-variance groups skip updates:** For each task, the trainer samples $G=4$ rollouts at `temperature=0.7` and normalizes rewards within the group:
+  $$A_i = \frac{r_i - \bar{r}}{\sigma_r + \varepsilon}$$
+  If all $G$ rollouts earn the exact same reward ($\sigma_r < 10^{-6}$ — e.g., all 4 solve a task or all 4 fail identically), $A_i = 0$ for every rollout and the step performs no policy update. That is why GRPO shines specifically on **boundary tasks** where the SFT policy succeeds `25–75%` of the time, and why fixing systematic data bugs in SFT (like `sqa_`/`squ_` or `history_assistant`) must always come before RL.
+- **Interleaved SFT replay (`sft_beta=0.25, sft_every=4`):** Periodically mixes masked SFT cross-entropy steps into the GRPO loop to anchor formatting syntax (`pyrenoia-DSL`, `<|cite|>`) against reward hacking.
 
 ---
 
-## Chapter 11 — Epoch 2: Open-Weights Fine-Tuning & Zero Vocab Surgery
-**Code:** [`src/pyrenoia/hf/adapter.py`](../src/pyrenoia/hf/adapter.py) · [`src/pyrenoia/hf/sft.py`](../src/pyrenoia/hf/sft.py)
+## 6. The Exact `dequant-nf4` Merge & GGUF Quantization Guide
 
-### Why Zero Vocab Surgery?
-In Epoch 1, we reserved 32 special token IDs (`<|think|>`, `<|call|>`, `<|result|>`, `<|cite|>`) from day 1. In Epoch 2, we adapt pretrained `0.8B–4B` open-weights models without resizing embeddings:
-- All protocol tags (`<|think|>`, `<|call|>`, `<|result|>`, `<|notes|>`, `<|cite|>doc_id<|/cite|>`) are rendered as **plain-text markers inside each model's native chat template** (`tokenizer.apply_chat_template`).
-- **Pitfall Caught (`Qwen3.5` Chat-Template Drift):** Some chat templates (notably `Qwen3.5`) strip `<think>\n\n</think>` from *non-final* assistant turns when rendering a full multi-turn conversation. Computing assistant loss masks via prefix-length differences drifts by ~18 characters and masks out `<|think|>` / `<|call|>`. Locating each assistant turn sequentially in `full_text` with `return_offsets_mapping=True` (`encode_chat_sft_example`) guarantees 100% exact token masking across every model family.
+Exporting a QLoRA adapter to `llama.cpp` GGUF harbors a notorious trap that silently destroys precision-sensitive capabilities like `pyrenoia-DSL`.
 
-- **Further Study:** Hu et al. (2022) *LoRA* (`arXiv:2106.09685`).
+### The NF4 Merge Residual Trap
+
+During QLoRA training, the forward pass of every adapted linear layer computes:
+
+$$y = \left(\operatorname{dequant}_{\text{NF4}}(W_0) + \frac{\alpha}{r}\, B A\right) x$$
+
+Because the adapter $(A, B)$ was optimized against the **4-bit quantized** weights $\operatorname{dequant}_{\text{NF4}}(W_0)$ rather than the original BF16 weights $W_{\text{BF16}}$, it implicitly learns to compensate for the per-layer NF4 quantization error:
+
+$$\Delta_{\text{NF4}} = W_{\text{BF16}} - \operatorname{dequant}_{\text{NF4}}(W_0)$$
+
+If you follow standard PEFT documentation and merge the adapter onto a freshly loaded BF16 base model (`merge_and_unload()`), you actually export:
+
+$$W_{\text{naive}} = W_{\text{BF16}} + \frac{\alpha}{r}\, B A = \underbrace{\left(\operatorname{dequant}_{\text{NF4}}(W_0) + \frac{\alpha}{r}\, B A\right)}_{W_{\text{trained}}} + \Delta_{\text{NF4}}$$
+
+Re-introducing that uncompensated $\Delta_{\text{NF4}}$ residual shattered `pyrenoia-DSL` in our Plan 001 Stage 4 export ablation:
+
+| Export Method (`v1.0.0`) | GGUF Quant | `pyrenoia-DSL` (`160` tasks) | Gate 2 `calc` |
+| :--- | :--- | :---: | :---: |
+| Naive `W_bf16 + B@A` | `Q6_K` | `65.6%` (`105/160`) | degraded |
+| Naive `W_bf16 + B@A` | `Q4_K_M` | `39.4%` (`63/160`) | degraded |
+| **Exact `dequant_NF4(W_0) + B@A`** | **`Q6_K`** | **`100.0%` (`160/160`)** | **`99–100%`** |
+
+### Exact `dequant-nf4` Implementation (`scripts/export_gguf.py`)
+
+`merge_lora_to_bf16(..., merge_mode="dequant-nf4")` loads the exact NF4 base model with `BitsAndBytesConfig`, attaches the LoRA adapter, and replaces each `PeftLinear4bit` module layer-by-layer with a clean CPU `nn.Linear(dtype=torch.bfloat16)`:
+
+```python
+w_deq = bnb.functional.dequantize_4bit(
+    mod.base_layer.weight.data,
+    mod.base_layer.weight.quant_state,
+).to(torch.bfloat16)
+delta = mod.get_delta_weight("default").to(torch.bfloat16)
+w_merged = (w_deq + delta).cpu()
+```
+
+It then strips `quantization_config` metadata from `config.json`, saves clean BF16 safetensors, converts to a temporary BF16 GGUF via `llama.cpp`'s `convert_hf_to_gguf.py`, and runs `llama-quantize` for `Q8_0`, `Q6_K`, and `Q4_K_M`.
+
+### Quantization Trade-Offs (`v1.1.0`, RTX 4070 Ti `12 GB`, `ctx=4096`)
+
+| Quant | Disk Size | Co-Res VRAM* | Prefill / Decode | DSL (`160`) | Gate 2 (`220`) | Multi-Turn (`24`) | Recommended Use |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
+| **`Q8_0`** | `3.99 GiB` | `~5.6 GiB` | `1,810 / 92 tok/s` | `98.8%` | `100%` | `87.5%` | Reference / highest precision |
+| **`Q6_K` (Default)** | **`3.08 GiB`** | **`4.70 GiB`** | **`1,813 / 114.7 tok/s`** | **`98.1%`** | **`100%`** | **`87.5%`** | **Best balance (default in `pyrenoia chat`)** |
+| **`Q4_K_M` (Fast)** | `2.33 GiB` | `4.05 GiB` | `1,871 / 141.7 tok/s` | `76.9%` | `96–100%` | `87.5%` | Tight VRAM (`6–8 GB` GPUs) or CPU-only |
+
+*\*Co-resident VRAM includes `llama-server` (`ctx=4096`), `google/embeddinggemma-2` (`256d` MRL), and the `209k` Simple Wikipedia index.*
 
 ---
 
-## Chapter 12 — Fitting 4B–5B Models on One 12 GB GPU
-**Code:** [`src/pyrenoia/hf/adapter.py`](../src/pyrenoia/hf/adapter.py) · [`src/pyrenoia/hf/sft.py`](../src/pyrenoia/hf/sft.py)
+## 7. Reproducing End-to-End
 
-### Three Concrete 12 GB VRAM Bottlenecks (and Fixes)
-1. **Large-Vocab `lm_head` Upcasting:** `peft.prepare_model_for_kbit_training()` casts `lm_head` and norms to `fp32`. On `248K`-vocab models (`Qwen3.5-4B`), `248,320 × 2,560 × 4B ≈ 2.54 GB` of extra VRAM causes immediate OOMs. Enabling `gradient_checkpointing_enable()` + `enable_input_require_grads()` directly keeps `lm_head` in `bf16` and saves ~2.5 GB.
-2. **Unused Multimodal Towers:** `Qwen3.5` and `Gemma 4` ship vision/audio encoders (`0.45B–0.6B` params) inside `ForConditionalGeneration`. `strip_non_text_towers()` deletes those submodules before LoRA attachment and inference reload.
-3. **Unquantized Per-Layer Embeddings (Gemma 4 PLE):** `bitsandbytes` only quantizes `nn.Linear`, leaving `Gemma 4 E2B`'s `embed_tokens_per_layer` (`262,144 × 35 × 256 = 2.35B` params = `4.70 GB` in `bf16`) on GPU. `offload_per_layer_embeddings()` pins that frozen lookup table to CPU, allowing `gemma-4-E2B-it` to train cleanly in 12 GB VRAM.
-4. **QLoRA `dequant-nf4` Merge Exactness (Stage 4 GGUF Export):** A 4-bit NF4 QLoRA adapter learns $\Delta W$ co-adapted to $\operatorname{dequant}_{\text{NF4}}(W_0)$, *not* unquantized $W_0$. Naively merging into BF16 ($W_0 + \Delta W$) adds the uncompensated quantization residual $(W_0 - \operatorname{dequant}_{\text{NF4}}(W_0))$ back in, dropping stratified `pyrenoia-DSL` from `100% → 65.6%` (`Q4_K_M: 39.4%`). Merging directly onto $\operatorname{dequant}_{\text{NF4}}(W_0) + \Delta W$ (`scripts/export_stage4_gguf.py --merge-mode dequant-nf4`) restores **`100.0%` (`160/160`)** in `Q6_K` GGUF (`4.70 GiB` co-resident VRAM, `115 tok/s`).
+Every stage below runs cleanly on `1×` `12 GB` CUDA GPU with zero dependence on legacy artifacts.
 
-- **Further Study:** Dettmers et al. (2023) *QLoRA* (`arXiv:2305.14314`).
+### Step 1: Environment & Dataset Cache
+
+```bash
+# Install dev + retrieval + GGUF export dependencies
+uv sync --extra dev --extra retrieval --extra export
+
+# Point pyrenoia at a local HF dataset cache directory
+cp configs/sources.example.yaml configs/sources.local.yaml
+# Edit configs/sources.local.yaml (or export PYRENOIA_HF_CACHE=/path/to/hf-cache)
+
+# Download & verify all open-licensed datasets in configs/datasets.yaml
+uv run python scripts/sync_datasets.py
+```
+
+### Step 2: Build the `209k` Simple Wikipedia Hybrid Knowledge Base
+
+```bash
+uv run python scripts/build_wiki_kb.py --use-embeddinggemma2
+```
+
+### Step 3: Synthesize Leak-Free SFT Data & Locked Eval Suites
+
+```bash
+# Produces data/sft/{train,val}.jsonl (21,821 / 608 rows, 0 audit errors)
+# plus locked data/eval/gate2_eval_tasks.json & data/eval/dsl_eval_tasks.json
+uv run python scripts/prepare_sft.py
+```
+
+### Step 4: Train QLoRA SFT (`~40 min` on RTX 4070 Ti, `7.48 GiB` peak VRAM)
+
+```bash
+TRITON_DEFAULT_FP_FUSION=1 uv run python scripts/train_sft.py \
+  --sft-dir data/sft \
+  --out-dir runs/v1_1_0_qwen3_4b_sft \
+  --max-steps 1360 \
+  --lr 1.5e-4 \
+  --seed 2029 \
+  --skip-eval
+```
+
+*(Optional)* Run targeted on-policy KL-regularized GRPO on top of an SFT adapter:
+
+```bash
+TRITON_DEFAULT_FP_FUSION=1 uv run python scripts/train_grpo.py \
+  --sft-adapter runs/v1_1_0_qwen3_4b_sft \
+  --out-dir runs/v1_1_0_qwen3_4b_grpo
+```
+
+### Step 5: Exact `dequant-nf4` Merge & GGUF Export
+
+Requires `llama-quantize` on `PATH` and `convert_hf_to_gguf.py` (via `LLAMA_CPP_DIR` or `--converter-script`):
+
+```bash
+uv run --extra export python scripts/export_gguf.py \
+  --adapter runs/v1_1_0_qwen3_4b_sft \
+  --out-dir runs/release_v1_1_0 \
+  --stem pyrenoia-qwen3-4b-v1.1.0 \
+  --merge-mode dequant-nf4 \
+  --quants Q8_0 Q6_K Q4_K_M
+```
+
+### Step 6: Run the Full `680`-Task Locked Audit
+
+```bash
+# Full footprint + 680-task release audit (Gate 2, DSL, OOD SQuAD/GSM8K, Live Wiki, Compaction, Client Robustness)
+uv run python scripts/eval_release.py \
+  --targets \
+    Q6_K=runs/release_v1_1_0/pyrenoia-qwen3-4b-v1.1.0-q6_k.gguf \
+    Q4_K_M=runs/release_v1_1_0/pyrenoia-qwen3-4b-v1.1.0-q4_k_m.gguf \
+  --out runs/eval/v1_1_0_release_report.json
+
+# Or run the 100-task Plan 002 client-robustness suite standalone (with --thorough):
+uv run python scripts/eval_client_robustness.py \
+  --checkpoint runs/release_v1_1_0/pyrenoia-qwen3-4b-v1.1.0-q6_k.gguf \
+  --thorough \
+  --out runs/eval/robustness_v1_1_0_q6k_thorough.json
+```
+
+### Locked Reference Benchmark (`v1.1.0` `Q6_K` vs. `v1.0.0` `Q6_K`, `680` Tasks)
+
+| Suite | Metric | `v1.0.0` (`Q6_K`) | **`v1.1.0` (`Q6_K`)** |
+| :--- | :--- | :---: | :---: |
+| **All Suites (`680`)** | Tool syntax / Hallucinated citations | `100.0%` / `1` | **`100.0%` / `0`** |
+| **Gate 2 (`220`)** | `Syn / Calc / Ret / Cite / Abst` | `100/99/100/100/100%` | **`100/100/100/100/100%`** |
+| **`pyrenoia-DSL` (`160`)** | Exact execution | `100.0%` | **`98.1%`** (`157/160`) |
+| **OOD `GSM8K` (`50`)** | Exact match / Syntax | `62.0%` / `100%` | **`64.0%` / `100%`** |
+| **OOD `SQuAD v2` (`50`/`50`)** | Answerable EM / Unans Abstain | `86.0% / 70.0%` | `60.0% / 64.0%` (`Q8_0`: `58/70%`) |
+| **Compaction (`6`) & Chat** | `<\|notes\|>` retention / Direct chat | `100% / 100%` | **`100% / 100%`** |
+| **Multi-Turn Refinement (`24`)** | Follow-up (`anaph / calc / disambig`) | `54.2%` (`40/62.5/66.7%`) | **`87.5%`** (`100/87.5/66.7%`) |
+| **Paraphrase (`60`)** | Mean / All-3 (`--thorough`) | `90.0% / 70.0%` (`91.7/75%`) | **`80.0%` / `45.0%`** (`81.7/50%`) |
+| **Multi-Avenue Abstain (`16`)** | Zero-hallucination abstention | `100.0%` (`1` hal) | **`87.5%` template / `100%` factual (`0` hal)** |
 
 ---
 
-## Chapter 13 — Harness-Native `<|notes|>` Compaction & Dual-Adapter GRPO
-**Code:** [`src/pyrenoia/harness/compaction.py`](../src/pyrenoia/harness/compaction.py) · [`src/pyrenoia/hf/grpo.py`](../src/pyrenoia/hf/grpo.py)
+## Next Steps
 
-### `<|notes|>` Context Compaction
-When multi-hop retrieval overflows a small KV-cache budget, the harness triggers a learned compaction step (`compact_messages_with_agent`), compressing verbose `<|result|>` passages into a `<|notes|>...<|/notes|>` block while retaining every `doc_id` citation. Stage 2 SFT trains both **distillation** (`<|result|> → <|notes|>`) and **post-compaction reasoning** (`<|notes|> → answer`), lifting compaction accuracy from `0% → 100%` (`0` hallucinated cites).
-
-### Dual-Adapter GRPO, Interleaved SFT, & The `doc_id` Shortcut Lesson
-Loading both the trainable `"default"` adapter and a frozen Stage 2 `"ref"` adapter onto the **same** 4-bit base model enables exact KL-regularized GRPO (`Schulman k3`) with zero extra base VRAM (`6.6–7.0 GB`). Our Stage 3a–3d and Stage 2.6 experiments exposed a classic post-training trap:
-- **Shortcut / Prefix Leakage (`Stage 2.5 → 3d`):** Synthetic `doc_id` prefixes (`sqa_*` for answerable vs. `squ_*` for unanswerable) let LoRA memorize the ID tag instead of reading context, causing bimodal abstention collapse (`0%` or `100%`) whenever OOD `doc_id`s lacked those prefixes — and leaving GRPO with zero rollout variance (`std_r == 0`, `mean_kl=0.0001`).
-- **Clean Data Beats Aggressive RL (`Stage 2.6`):** Replacing leaky prefixes with neutral randomized IDs (`doc_XXXX` / `ref_XXXX`), varying abstention wording, and mixing `1,500` `smol-smoltalk` general-chat examples unlocked **`88%` OOD SQuAD EM + `78%` Unans Abstain + `100%` DSL + `70%` GSM8K + `100%` Chat/Compaction** in clean SFT alone (`0` hallucinated citations across 580 tasks).
-
-- **Further Study:** Shao et al. (2024) *DeepSeekMath* (`arXiv:2402.03300`); Packer et al. (2023) *MemGPT* (`arXiv:2310.08560`).
+- **Deploy and configure the interactive client:** See [`docs/CLIENT_GUIDE.md`](CLIENT_GUIDE.md) for `pyrenoia.toml`, multi-turn workflows, and running an external `llama-server` daemon.
+- **Full DSL syntax & sandbox rules:** See [`docs/DSL_REFERENCE.md`](DSL_REFERENCE.md).
+- **Datasets & academic citations:** See [`docs/DATASETS.md`](DATASETS.md) and [`docs/REFERENCES.md`](REFERENCES.md).

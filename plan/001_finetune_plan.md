@@ -1,6 +1,6 @@
 # `pyrenoia` Plan 001: Co-Designed Cognitive Core & Low-Footprint Research Harness
 
-> *Follows the archived single-GPU from-scratch research track ([`archive_from_scratch/README.md`](archive_from_scratch/README.md), [`EXPERIMENTS.md`](../docs/EXPERIMENTS.md)). Starting fresh from open-weights pretrained bases (`0.5B–4B`) trained on `1×` RTX 4070 Ti (`12 GB` VRAM), co-designed with a lean, always-on research harness for weak hardware.*
+> *Follows the archived single-GPU from-scratch research track ([`archive_from_scratch/README.md`](https://github.com/domschl/pyrenoia/blob/v1.0.0/plan/archive_from_scratch/README.md), [`EXPERIMENTS.md`](https://github.com/domschl/pyrenoia/blob/v1.0.0/docs/EXPERIMENTS.md) in tag `v1.0.0`). Starting fresh from open-weights pretrained bases (`0.5B–4B`) trained on `1×` RTX 4070 Ti (`12 GB` VRAM), co-designed with a lean, always-on research harness for weak hardware.*
 
 ---
 

@@ -1,17 +1,20 @@
 #!/usr/bin/env python3
-"""Self-contained leak-free SFT & locked-eval dataset builder for pyrenoia.
+"""Self-contained leak-free SFT & locked-eval dataset builder for pyrenoia (Plan 002 / v1.1.0).
 
 Builds clean chat-trajectory JSONL under `data/sft/` (train.jsonl & val.jsonl) directly from
 raw public Hugging Face datasets + deterministic procedural generators, plus generates the
 locked Gate 2 (`data/eval/gate2_eval_tasks.json`) and pyrenoia-DSL (`data/eval/dsl_eval_tasks.json`)
 evaluation suites.
 
-Key calibration invariants (from Plan 001 Stage 2.6):
+Key calibration invariants:
 - Strictly neutral randomized `doc_id`s across answerable & unanswerable SQuAD v2 tasks
   (zero prefix shortcuts such as `sqa_`/`squ_`).
 - Balanced no-tool direct chat (`smol-smoltalk`) + conceptual QA.
 - Verifier-checked `<|notes|>` compaction pairs (distill + answer) with 0 hallucinated citations.
-- 100% audit of every tool call, citation, and Live-Wiki eval blacklist term before writing.
+- Phase 002 client capabilities: multi-turn refinement (anaphora, disambiguation, cross-turn calc),
+  multi-avenue recovery (query reformulation, read() continuation, list_docs() discovery), and
+  calibrated multi-avenue abstention (2 search phrasings -> still absent -> abstain).
+- 100% audit of every tool call, citation, and eval-blacklist entity before writing.
 """
 
 from __future__ import annotations
@@ -29,6 +32,9 @@ from pyrenoia.config import load_local_paths
 from pyrenoia.eval.suite import build_locked_dsl_eval_tasks, build_locked_gate2_eval_tasks
 from pyrenoia.harness.compaction import _COMPACTION_INSTRUCTION, NOTES_END, NOTES_START
 from pyrenoia.synthetic import (
+    build_multi_avenue_abstain_records,
+    build_multi_avenue_recovery_records,
+    build_multiturn_refinement_records,
     generate_calc_tasks,
     generate_dsl_tasks,
     generate_logic_tasks,
@@ -59,6 +65,7 @@ _ABSTAIN_THINKS: tuple[str, ...] = (
     "No passage in the search results supports an answer, so I should state that clearly.",
 )
 
+# Disjoint guard covering BOTH eval_real_research.py AND eval_client_robustness.py
 _EVAL_BLACKLIST_TERMS: tuple[str, ...] = (
     "marie curie",
     "albert einstein",
@@ -82,6 +89,45 @@ _EVAL_BLACKLIST_TERMS: tuple[str, ...] = (
     "fifa world cup",
     "vibranium",
     "new atlantis",
+    # Plan 002 client robustness benchmark entities
+    "galileo galilei",
+    "nikola tesla",
+    "johannes kepler",
+    "rosalind franklin",
+    "archimedes",
+    "leonardo da vinci",
+    "wright brothers",
+    "guglielmo marconi",
+    "louis pasteur",
+    "alexander graham bell",
+    "johannes gutenberg",
+    "dmitri mendeleev",
+    "voyager 1",
+    "sputnik 1",
+    "mercury",
+    "panama canal",
+    "suez canal",
+    "golden gate bridge",
+    "great wall of china",
+    "machu picchu",
+    "colosseum",
+    "taj mahal",
+    "amazon river",
+    "nile",
+    "mariana trench",
+    "kilimanjaro",
+    "magna carta",
+    "mozart",
+    "beethoven",
+    "van gogh",
+    "jane austen",
+    "plato",
+    "aristotle",
+    "socrates",
+    "pluto",
+    "saturn",
+    "jupiter",
+    "iceland",
 )
 
 _TEACHER_FILES: tuple[str, ...] = (
@@ -113,6 +159,20 @@ def _neutral_doc_id(rng: random.Random, used: set[str]) -> str:
             return did
 
 
+def _is_blacklisted(text: str) -> bool:
+    low = text.lower()
+    return any(re.search(rf"\b{re.escape(term)}\b", low) for term in _EVAL_BLACKLIST_TERMS)
+
+
+def _normalize_system_prompt(rec: dict[str, Any]) -> dict[str, Any]:
+    turns = rec.get("turns")
+    if isinstance(turns, list) and turns and isinstance(turns[0], dict) and turns[0].get("role") == "system":
+        new_turns = [dict(t) for t in turns]
+        new_turns[0]["content"] = DEFAULT_SYSTEM_PROMPT
+        return {**rec, "turns": new_turns}
+    return rec
+
+
 def _build_neutral_squad(
     hf_cache_dir: Path,
     *,
@@ -128,8 +188,20 @@ def _build_neutral_squad(
             f"Missing SQuAD v2 train parquet at {sq_train}. Run `uv run python scripts/sync_datasets.py --squad-gsm8k`."
         )
     rows = pq.read_table(sq_train, columns=["title", "context", "question", "answers"]).to_pylist()
-    ans_rows = [r for r in rows if r["answers"]["text"] and len(r["context"]) <= 1400]
-    unans_rows = [r for r in rows if not r["answers"]["text"] and len(r["context"]) <= 1400]
+    ans_rows = [
+        r
+        for r in rows
+        if r["answers"]["text"]
+        and len(r["context"]) <= 1400
+        and not _is_blacklisted(f"{r['title']} {r['question']}")
+    ]
+    unans_rows = [
+        r
+        for r in rows
+        if not r["answers"]["text"]
+        and len(r["context"]) <= 1400
+        and not _is_blacklisted(f"{r['title']} {r['question']}")
+    ]
     rng.shuffle(ans_rows)
     rng.shuffle(unans_rows)
 
@@ -146,16 +218,25 @@ def _build_neutral_squad(
         ctx = str(r["context"]).strip()
         q = str(r["question"]).strip()
         ans = str(r["answers"]["text"][0]).strip()
-        docs = [{"doc_id": tid, "title": title, "text": ctx}]
+        docs = [{"doc_id": tid, "title": title, "text": ctx, "total_chars": len(ctx)}]
         for j in range(2):
             dt, dc = pool[(idx * 2 + j) % len(pool)]
             if dc != ctx:
-                docs.append({"doc_id": _neutral_doc_id(rng, used), "title": dt, "text": dc[:600]})
+                docs.append({"doc_id": _neutral_doc_id(rng, used), "title": dt, "text": dc[:600], "total_chars": len(dc)})
         rng.shuffle(docs)
         q_words = [w.strip("?,.'\"") for w in q.split() if len(w.strip("?,.'\"")) > 3][:6]
         query = " ".join(q_words) or title
         res_json = json.dumps(
-            [{"doc_id": d["doc_id"], "title": d["title"], "span": [0, len(d["text"])], "text": d["text"]} for d in docs],
+            [
+                {
+                    "doc_id": d["doc_id"],
+                    "title": d["title"],
+                    "span": [0, len(d["text"])],
+                    "text": d["text"],
+                    "total_chars": d["total_chars"],
+                }
+                for d in docs
+            ],
             ensure_ascii=False,
         )
         out.append(
@@ -165,7 +246,7 @@ def _build_neutral_squad(
                     {"role": "system", "content": DEFAULT_SYSTEM_PROMPT},
                     {"role": "user", "content": q},
                     {"role": "think", "content": "Search the documents for the answer."},
-                    {"role": "call", "content": f"search(query={json.dumps(query)}, k=3)"},
+                    {"role": "call", "content": f"search(query={json.dumps(query)}, k=4)"},
                     {"role": "result", "content": res_json},
                     {"role": "think", "content": f"Document {tid} directly states the answer: {ans}."},
                     {"role": "assistant", "content": f"{ans} <|cite|>{tid}<|/cite|>"},
@@ -179,15 +260,24 @@ def _build_neutral_squad(
         title = str(r["title"]).replace("_", " ").strip()
         ctx = str(r["context"]).strip()
         q = str(r["question"]).strip()
-        docs = [{"doc_id": did0, "title": title, "text": ctx}]
+        docs = [{"doc_id": did0, "title": title, "text": ctx, "total_chars": len(ctx)}]
         for j in range(2):
             dt, dc = pool[(idx * 2 + j + 400) % len(pool)]
-            docs.append({"doc_id": _neutral_doc_id(rng, used), "title": dt, "text": dc[:600]})
+            docs.append({"doc_id": _neutral_doc_id(rng, used), "title": dt, "text": dc[:600], "total_chars": len(dc)})
         rng.shuffle(docs)
         q_words = [w.strip("?,.'\"") for w in q.split() if len(w.strip("?,.'\"")) > 3][:6]
         query = " ".join(q_words) or title
         res_json = json.dumps(
-            [{"doc_id": d["doc_id"], "title": d["title"], "span": [0, len(d["text"])], "text": d["text"]} for d in docs],
+            [
+                {
+                    "doc_id": d["doc_id"],
+                    "title": d["title"],
+                    "span": [0, len(d["text"])],
+                    "text": d["text"],
+                    "total_chars": d["total_chars"],
+                }
+                for d in docs
+            ],
             ensure_ascii=False,
         )
         out.append(
@@ -197,7 +287,7 @@ def _build_neutral_squad(
                     {"role": "system", "content": DEFAULT_SYSTEM_PROMPT},
                     {"role": "user", "content": q},
                     {"role": "think", "content": "Search the documents to see if this fact is stated."},
-                    {"role": "call", "content": f"search(query={json.dumps(query)}, k=3)"},
+                    {"role": "call", "content": f"search(query={json.dumps(query)}, k=4)"},
                     {"role": "result", "content": res_json},
                     {"role": "think", "content": rng.choice(_ABSTAIN_THINKS)},
                     {"role": "assistant", "content": rng.choice(_ABSTAIN_TEMPLATES)},
@@ -351,14 +441,11 @@ def _load_optional_teacher_pools(teacher_dir: Path | None) -> dict[str, list[dic
                 turns = rec.get("turns", [])
                 if any(
                     str(t.get("role", "")) in ("user", "assistant")
-                    and any(
-                        re.search(rf"\b{re.escape(term)}\b", str(t.get("content", "")).lower())
-                        for term in _EVAL_BLACKLIST_TERMS
-                    )
+                    and _is_blacklisted(str(t.get("content", "")))
                     for t in turns
                 ):
                     continue
-                rows.append(rec)
+                rows.append(_normalize_system_prompt(rec))
         pools[fname] = rows
     return pools
 
@@ -380,7 +467,7 @@ def _audit_records(records: list[dict[str, Any]]) -> dict[str, int]:
                 continue
             role = str(t.get("role", ""))
             content = str(t.get("content", ""))
-            if role in {"result", "user"}:
+            if role in {"result", "user", "history_assistant"}:
                 seen_context += " " + content
             elif role == "call":
                 checked_calls += 1
@@ -406,7 +493,7 @@ def _audit_records(records: list[dict[str, Any]]) -> dict[str, int]:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Build self-contained leak-free SFT & locked eval datasets.")
+    parser = argparse.ArgumentParser(description="Build self-contained Phase 002 leak-free SFT & locked eval datasets.")
     parser.add_argument("--out-dir", type=Path, default=None, help="Output SFT directory (default: data/sft)")
     parser.add_argument(
         "--teacher-dir",
@@ -416,14 +503,17 @@ def main() -> int:
     )
     parser.add_argument("--no-teacher", action="store_true", help="Ignore any local teacher cache (pure HF + synthetic)")
     parser.add_argument("--n-squad-ans", type=int, default=2500)
-    parser.add_argument("--n-squad-unans", type=int, default=1500)
+    parser.add_argument("--n-squad-unans", type=int, default=2500)
     parser.add_argument("--n-smoltalk", type=int, default=1500)
-    parser.add_argument("--n-dsl", type=int, default=2200)
+    parser.add_argument("--n-dsl", type=int, default=2800)
     parser.add_argument("--n-logic", type=int, default=800)
-    parser.add_argument("--n-retrieval", type=int, default=2500)
-    parser.add_argument("--n-math", type=int, default=1500)
+    parser.add_argument("--n-retrieval", type=int, default=1000)
+    parser.add_argument("--n-math", type=int, default=1700)
     parser.add_argument("--n-compaction", type=int, default=1500)
-    parser.add_argument("--seed", type=int, default=2028)
+    parser.add_argument("--n-multiturn", type=int, default=1400, help="Phase 002 multi-turn refinement trajectories")
+    parser.add_argument("--n-recovery", type=int, default=1200, help="Phase 002 multi-avenue search/read/list recovery")
+    parser.add_argument("--n-multi-abstain", type=int, default=1000, help="Phase 002 multi-avenue abstention traces")
+    parser.add_argument("--seed", type=int, default=2029)
     args = parser.parse_args()
 
     paths = load_local_paths()
@@ -436,7 +526,7 @@ def main() -> int:
     out_dir.mkdir(parents=True, exist_ok=True)
     rng = random.Random(args.seed)
 
-    print("[1/5] Building neutral-ID SQuAD v2 & smol-smoltalk direct chat...", flush=True)
+    print("[1/6] Building neutral-ID SQuAD v2 & smol-smoltalk direct chat...", flush=True)
     squad_train = _build_neutral_squad(
         paths.hf_cache_dir, n_ans=args.n_squad_ans, n_unans=args.n_squad_unans, seed=args.seed
     )
@@ -445,7 +535,7 @@ def main() -> int:
     smol_val = _build_smoltalk_direct_chat(paths.hf_cache_dir, n_examples=64, seed=args.seed + 99)
     print(f"  squad={len(squad_train):,} (val={len(squad_val)}) | smoltalk={len(smol_train):,}", flush=True)
 
-    print("[2/5] Generating procedural pyrenoia-DSL, logic, calc & retrieval trajectories...", flush=True)
+    print("[2/6] Generating procedural pyrenoia-DSL, logic, calc & retrieval trajectories...", flush=True)
     dsl_rows = [
         _turns_to_record(f"dsl-{t.level}", t.turns)
         for t in generate_dsl_tasks(args.n_dsl, seed=args.seed + 1, varied=True)
@@ -465,7 +555,7 @@ def main() -> int:
     ]
     calc_rows = [
         _turns_to_record(t.category, t.turns)
-        for t in generate_calc_tasks(max(600, args.n_math // 2), seed=args.seed + 3, varied=True)
+        for t in generate_calc_tasks(600, seed=args.seed + 3, varied=True)
     ]
     ret_rows = [
         _turns_to_record(t.category, t.turns)
@@ -478,15 +568,57 @@ def main() -> int:
         _turns_to_record("math-svamp", t)
         for t in iter_svamp_trajectories(cached.get("math-svamp", []), seed=args.seed + 5)
     ]
-    math_pool = gsm_rows + svamp_rows + calc_rows
-    rng.shuffle(math_pool)
-    math_selected = math_pool[: args.n_math]
+    rng.shuffle(gsm_rows)
+    rng.shuffle(svamp_rows)
+    # Stratified math mix so GSM8K never crowds out Gate 2 procedural calc_1step/2step/3step
+    n_calc_quota = min(len(calc_rows), max(400, round(args.n_math * 0.35)))
+    n_svamp_quota = min(len(svamp_rows), round(args.n_math * 0.12))
+    n_gsm_quota = max(0, args.n_math - n_calc_quota - n_svamp_quota)
+    math_selected = calc_rows[:n_calc_quota] + svamp_rows[:n_svamp_quota] + gsm_rows[:n_gsm_quota]
+    rng.shuffle(math_selected)
     print(
         f"  dsl={len(dsl_rows):,} | logic={len(logic_rows):,} | retrieval={len(ret_rows):,} | math={len(math_selected):,}",
         flush=True,
     )
 
-    print("[3/5] Checking optional semantic teacher pools & synthesizing <|notes|> compaction...", flush=True)
+    print("[3/6] Building Phase 002 multi-turn refinement & multi-avenue search/abstention traces...", flush=True)
+    n_ana = round(args.n_multiturn * 0.47)
+    n_dis = round(args.n_multiturn * 0.27)
+    n_cc = max(0, args.n_multiturn - n_ana - n_dis)
+    mt_rows = build_multiturn_refinement_records(
+        paths.hf_cache_dir,
+        n_anaphora=n_ana,
+        n_disambig=n_dis,
+        n_cross_calc=n_cc,
+        seed=args.seed + 101,
+        system_prompt=DEFAULT_SYSTEM_PROMPT,
+        blacklist=_EVAL_BLACKLIST_TERMS,
+    )
+    n_ref = round(args.n_recovery * 0.60)
+    n_rd = round(args.n_recovery * 0.25)
+    n_ld = max(0, args.n_recovery - n_ref - n_rd)
+    rec_rows = build_multi_avenue_recovery_records(
+        paths.hf_cache_dir,
+        n_reformulate=n_ref,
+        n_read_more=n_rd,
+        n_list_docs=n_ld,
+        seed=args.seed + 102,
+        system_prompt=DEFAULT_SYSTEM_PROMPT,
+        blacklist=_EVAL_BLACKLIST_TERMS,
+    )
+    ma_abs_rows = build_multi_avenue_abstain_records(
+        paths.hf_cache_dir,
+        n_examples=args.n_multi_abstain,
+        seed=args.seed + 103,
+        system_prompt=DEFAULT_SYSTEM_PROMPT,
+        blacklist=_EVAL_BLACKLIST_TERMS,
+    )
+    print(
+        f"  multiturn={len(mt_rows):,} | recovery={len(rec_rows):,} | multi_abstain={len(ma_abs_rows):,}",
+        flush=True,
+    )
+
+    print("[4/6] Checking optional semantic teacher pools & synthesizing <|notes|> compaction...", flush=True)
     default_teacher = paths.data_dir / "phase5_en_rag_v3_semantic" / "teacher_cache"
     teacher_dir = None if args.no_teacher else (args.teacher_dir or (default_teacher if default_teacher.is_dir() else None))
     t_pools = _load_optional_teacher_pools(teacher_dir)
@@ -502,15 +634,17 @@ def main() -> int:
         word_math_pool = t_pools.get("word_math_direct.jsonl", [])
         for p in (wiki_pool, concept_pool, abstain_pool, word_math_pool):
             rng.shuffle(p)
-        extra_rows.extend(wiki_pool[:2500])
-        extra_rows.extend(concept_pool[:1000])
-        extra_rows.extend(abstain_pool[:800])
+        extra_rows.extend(wiki_pool[:2200])
+        extra_rows.extend(concept_pool[:900])
+        extra_rows.extend(abstain_pool[:1000])
         extra_rows.extend(word_math_pool[:300])
         print(f"  teacher_cache loaded ({teacher_dir}): +{len(extra_rows):,} verified rows", flush=True)
     else:
         print("  teacher_cache not present; using 100% self-contained HF + procedural mix.", flush=True)
 
-    compaction_candidates = [r for r in (squad_train + ret_rows + extra_rows) if "unans" not in str(r.get("source", ""))]
+    compaction_candidates = [
+        r for r in (squad_train + ret_rows + extra_rows) if "unans" not in str(r.get("source", ""))
+    ]
     rng.shuffle(compaction_candidates)
     compaction_rows: list[dict[str, Any]] = []
     for row in compaction_candidates:
@@ -521,30 +655,35 @@ def main() -> int:
     cmp_val = compaction_rows[:96]
     cmp_train = compaction_rows[96 : 96 + args.n_compaction]
 
-    # Carve clean held-out val slices from procedural/math pools
     val_rows = (
         squad_val
         + smol_val
         + cmp_val
-        + dsl_rows[:80]
-        + logic_rows[:40]
-        + ret_rows[:80]
-        + math_selected[:64]
+        + dsl_rows[:64]
+        + logic_rows[:32]
+        + ret_rows[:48]
+        + math_selected[:48]
+        + mt_rows[:48]
+        + rec_rows[:48]
+        + ma_abs_rows[:32]
     )
     train_rows = (
         squad_train
         + smol_train
         + cmp_train
-        + dsl_rows[80:]
-        + logic_rows[40:]
-        + ret_rows[80:]
-        + math_selected[64:]
+        + dsl_rows[64:]
+        + logic_rows[32:]
+        + ret_rows[48:]
+        + math_selected[48:]
+        + mt_rows[48:]
+        + rec_rows[48:]
+        + ma_abs_rows[32:]
         + extra_rows
     )
     rng.shuffle(train_rows)
     rng.shuffle(val_rows)
 
-    print("[4/5] Auditing 100% of tool calls and citations...", flush=True)
+    print("[5/6] Auditing 100% of tool calls and citations...", flush=True)
     audit = _audit_records(train_rows + val_rows)
     print(f"  audit: {audit}", flush=True)
     if audit["bad_cites"] != 0 or audit["bad_calls"] != 0:
@@ -560,7 +699,7 @@ def main() -> int:
     )
     print(f"  wrote train={len(train_rows):,}, val={len(val_rows):,} -> {out_dir}", flush=True)
 
-    print("[5/5] Generating deterministic locked Gate 2 & pyrenoia-DSL eval suites...", flush=True)
+    print("[6/6] Generating deterministic locked Gate 2 & pyrenoia-DSL eval suites...", flush=True)
     g2_path = build_locked_gate2_eval_tasks(paths.data_dir / "eval" / "gate2_eval_tasks.json")
     dsl_path = build_locked_dsl_eval_tasks(paths.data_dir / "eval" / "dsl_eval_tasks.json")
     print(f"  locked evals ready -> {g2_path}, {dsl_path}", flush=True)

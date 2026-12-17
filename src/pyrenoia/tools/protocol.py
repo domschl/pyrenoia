@@ -45,9 +45,8 @@ _CALL_BLOCK_RE = re.compile(re.escape(CALL_START) + r"(.*?)" + re.escape(CALL_EN
 _CITE_RE = re.compile(re.escape(CITE_START) + r"([^<]+?)" + re.escape(CITE_END))
 _THINK_RE = re.compile(re.escape(THINK_START) + r".*?" + re.escape(THINK_END), re.DOTALL)
 
-# Keep prompt text aligned with trained v1.0.0 checkpoints until Stage 3 retrains v1.1.0
 DEFAULT_SYSTEM_PROMPT = (
-    "You are coregrad, a compact research assistant. "
+    "You are pyrenoia, a compact research assistant. "
     "Use tools when external knowledge or exact calculation is needed: "
     "search(query, k=3), read(doc_id, start=0, length=800), calc(expr), list_docs(filter=''). "
     "Cite retrieved document IDs with <|cite|>doc_id<|/cite|>. "

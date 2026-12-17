@@ -1,4 +1,9 @@
 from pyrenoia.synthetic.calc_gen import VerifiableCalcTask, generate_calc_tasks
+from pyrenoia.synthetic.client_v2_gen import (
+    build_multi_avenue_abstain_records,
+    build_multi_avenue_recovery_records,
+    build_multiturn_refinement_records,
+)
 from pyrenoia.synthetic.dsl_gen import VerifiableDSLTask, generate_dsl_tasks
 from pyrenoia.synthetic.logic_gen import VerifiableLogicTask, generate_logic_tasks
 from pyrenoia.synthetic.public_tools import (
@@ -23,6 +28,9 @@ __all__ = [
     "VerifiableDSLTask",
     "VerifiableLogicTask",
     "VerifiableRetrievalTask",
+    "build_multi_avenue_abstain_records",
+    "build_multi_avenue_recovery_records",
+    "build_multiturn_refinement_records",
     "convert_gsm8k_row",
     "generate_calc_tasks",
     "generate_doc_calc_trajectories",

@@ -59,6 +59,10 @@ hf = [
     "accelerate>=1.2",
     "bitsandbytes>=0.45",
 ]
+export = [
+    "gguf>=0.14",
+    "sentencepiece>=0.2",
+]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/pyrenoia"]

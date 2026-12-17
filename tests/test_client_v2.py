@@ -366,3 +366,97 @@ def test_llama_server_adapter_auth_cache_prompt_and_health_errors() -> None:
     # Closed port -> clear ConnectionError
     with pytest.raises(ConnectionError, match="Could not connect"):
         LlamaServerAdapter(f"http://127.0.0.1:{port}")
+
+
+def test_client_v2_generators_schema_and_citations(tmp_path: Path) -> None:
+    """Verify multi-turn refinement, recovery, and multi-avenue abstention generators produce valid calls & citations."""
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    from pyrenoia.synthetic import (
+        build_multi_avenue_abstain_records,
+        build_multi_avenue_recovery_records,
+        build_multiturn_refinement_records,
+    )
+    from pyrenoia.tools import extract_citations, parse_tool_call, validate_tool_call
+
+    sq_dir = tmp_path / "rajpurkar" / "squad_v2" / "squad_v2"
+    sq_dir.mkdir(parents=True)
+    ctx_long = (
+        "The Aurora Observatory was established in the northern valley to monitor geomagnetic storms and solar winds. "
+        "Engineers built three granite domes equipped with brass spectrographs over a ten-year construction campaign. "
+        "By 1914 the main dome housed a 60-inch reflector telescope that recorded 412 auroral spectra during winter expeditions. "
+        "Director Clara Lindholm later published the complete northern catalog in 1921 with detailed photometric tables."
+    )
+    table = pa.table(
+        {
+            "title": ["Aurora_Observatory", "Aurora_Observatory", "Boreal_Canal", "Zephyr_Bridge", "Aurora_Observatory"],
+            "context": [ctx_long, ctx_long, "The Boreal Canal is 88 km long in northern Finland.", "Zephyr Bridge opened in 1962.", ctx_long],
+            "question": [
+                "In what year did Aurora Observatory house a 60-inch reflector?",
+                "Who published the northern catalog of Aurora Observatory in 1921?",
+                "How long is the Boreal Canal?",
+                "When did Zephyr Bridge open?",
+                "What was the Wi-Fi password at Aurora Observatory in 1914?",
+            ],
+            "answers": [
+                {"text": ["1914"], "answer_start": [210]},
+                {"text": ["Clara Lindholm"], "answer_start": [340]},
+                {"text": ["88 km"], "answer_start": [20]},
+                {"text": ["1962"], "answer_start": [24]},
+                {"text": [], "answer_start": []},
+            ],
+        }
+    )
+    pq.write_table(table, sq_dir / "train-00000-of-00001.parquet")
+
+    mt = build_multiturn_refinement_records(tmp_path, n_anaphora=2, n_disambig=2, n_cross_calc=4, seed=11)
+    rec = build_multi_avenue_recovery_records(tmp_path, n_reformulate=3, n_read_more=2, n_list_docs=2, seed=12)
+    ab = build_multi_avenue_abstain_records(tmp_path, n_examples=2, seed=13)
+    all_recs = mt + rec + ab
+    assert len(all_recs) >= 8
+
+    for row in all_recs:
+        seen_ctx = ""
+        for t in row["turns"]:
+            if t["role"] in {"result", "user", "history_assistant"}:
+                seen_ctx += " " + t["content"]
+            elif t["role"] == "call":
+                ok, msg = validate_tool_call(parse_tool_call(t["content"]))
+                assert ok, msg
+            elif t["role"] == "assistant":
+                for cid in extract_citations(t["content"]):
+                    assert cid in seen_ctx, f"Uncited/hallucinated doc_id {cid} in {row['source']}"
+
+    # Verify history_assistant is masked to -100 in encode_chat_sft_example while Turn 2 is trainable
+    from pyrenoia.hf import encode_chat_sft_example
+
+    class _WordTok:
+        pad_token_id = 0
+        eos_token_id = 1
+        eos_token = ""
+        chat_template = "stub"
+
+        def apply_chat_template(self, msgs: list[dict[str, str]], *, tokenize: bool = False, add_generation_prompt: bool = False) -> str:
+            return "\n".join(f"[{m['role']}] {m['content']}" for m in msgs)
+
+        def encode(self, text: str, add_special_tokens: bool = False) -> list[int]:
+            return list(range(len(text.split())))
+
+        def __call__(self, text: str, add_special_tokens: bool = False, return_offsets_mapping: bool = False) -> dict[str, Any]:
+            raise TypeError("fallback")
+
+    adapter = HFModelAdapter(torch.nn.Linear(2, 2), _WordTok(), model_name="tok", device=torch.device("cpu"))
+    mt_turns = [
+        {"role": "system", "content": "sys"},
+        {"role": "user", "content": "q1"},
+        {"role": "history_assistant", "content": "prior_answer_no_grad"},
+        {"role": "user", "content": "q2"},
+        {"role": "assistant", "content": "turn2_trainable"},
+    ]
+    ids, labels = encode_chat_sft_example(adapter, mt_turns, max_seq_len=256)
+    assert len(ids) == len(labels)
+    # Only the final Turn 2 assistant message tokens should be unmasked; prior_answer_no_grad stays -100
+    unmasked = [i for i, lbl in enumerate(labels) if lbl != -100]
+    assert unmasked and unmasked[0] >= len(ids) - 2
+

@@ -27,6 +27,7 @@ from pyrenoia.hf import HFLoRASFTConfig, train_hf_lora_sft
 from pyrenoia.tools import EmbeddingGemma2Embedder, HybridMarkdownIndex
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import eval_client_robustness
 import eval_ood
 import eval_real_research
 
@@ -38,7 +39,7 @@ def main() -> int:
     parser.add_argument("--model-id", type=str, default=MODEL_ID)
     parser.add_argument("--sft-dir", type=Path, default=None, help="Directory with train.jsonl & val.jsonl (default: data/sft)")
     parser.add_argument("--out-dir", type=Path, default=None, help="Output LoRA adapter directory")
-    parser.add_argument("--max-steps", type=int, default=1050)
+    parser.add_argument("--max-steps", type=int, default=1300)
     parser.add_argument("--lr", type=float, default=1.5e-4)
     parser.add_argument("--seed", type=int, default=2028)
     parser.add_argument("--skip-train", action="store_true")
@@ -120,7 +121,7 @@ def main() -> int:
 
     index_dir = paths.data_dir / "index" / "simple_wiki_leads"
     embedder = None if args.bm25_only else EmbeddingGemma2Embedder(mrl_dim=256)
-    wiki_idx = HybridMarkdownIndex(index_dir, embedder=embedder)
+    wiki_idx = HybridMarkdownIndex(index_dir, embedder=embedder, max_chunks_per_doc=2)
     wiki_res = run_real_research_suite(
         adapter,
         tokenizer,
@@ -130,6 +131,16 @@ def main() -> int:
         device,
         one_shot=False,
     )
+    rob_res = eval_client_robustness.evaluate_client_robustness(
+        adapter,
+        tokenizer,
+        wiki_idx,
+        device,
+        max_tool_turns=6,
+        compact_threshold_tokens=2600,
+        thorough=False,
+    )
+    rob_res.pop("traces", None)
     wiki_idx.close()
 
     compact_res = run_compaction_probe(adapter, tokenizer, device)
@@ -151,6 +162,7 @@ def main() -> int:
         "dsl": dsl_res,
         "ood": ood_res,
         "wiki": wiki_res,
+        "client_robustness": rob_res,
         "compaction_probe": compact_res,
     }
     out_path = paths.runs_dir / "eval" / f"{adapter_dir.name}_report.json"

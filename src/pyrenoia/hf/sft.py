@@ -31,17 +31,18 @@ from pyrenoia.tools.protocol import (
 )
 
 
-def turns_to_chat_messages(turns: list[dict[str, str]]) -> list[dict[str, str]]:
+def turns_to_chat_messages(turns: list[dict[str, str]]) -> list[dict[str, Any]]:
     """Convert pyrenoia trajectory turns into standard system/user/assistant chat messages.
 
     Matches the exact plain-text marker layout used by ``run_harness_rollout``:
     - ``system`` -> ``{"role": "system", ...}``
     - ``user`` -> ``{"role": "user", ...}``
+    - ``history_assistant`` -> ``{"role": "assistant", ..., "trainable": False}`` (conditioning context only; masked to -100)
     - ``think`` + ``call`` -> ``{"role": "assistant", "content": "<|think|>...<|/think|><|call|>...<|/call|>"}``
     - ``result`` -> ``{"role": "user", "content": "<|result|>...<|/result|>"}``
     - ``think`` + ``assistant`` -> ``{"role": "assistant", "content": "<|think|>...<|/think|>\\n..."}``
     """
-    messages: list[dict[str, str]] = []
+    messages: list[dict[str, Any]] = []
     pending_think: str | None = None
 
     for turn in turns:
@@ -53,6 +54,11 @@ def turns_to_chat_messages(turns: list[dict[str, str]]) -> list[dict[str, str]]:
                 messages.append({"role": "assistant", "content": f"{THINK_START}{pending_think}{THINK_END}"})
                 pending_think = None
             messages.append({"role": role, "content": content})
+        elif role == "history_assistant":
+            if pending_think is not None:
+                messages.append({"role": "assistant", "content": f"{THINK_START}{pending_think}{THINK_END}"})
+                pending_think = None
+            messages.append({"role": "assistant", "content": content, "trainable": False})
         elif role == "think":
             pending_think = content
         elif role == "call":
@@ -83,21 +89,22 @@ def encode_chat_sft_example(
 ) -> tuple[list[int], list[int]]:
     """Tokenize a trajectory using the model's native chat template with -100 masking on non-assistant turns."""
     messages = turns_to_chat_messages(turns)
-    full_text = adapter.render_messages(messages, add_generation_prompt=False)
+    render_msgs = [{"role": str(m["role"]), "content": str(m["content"])} for m in messages]
+    full_text = adapter.render_messages(render_msgs, add_generation_prompt=False)
 
-    # Locate each assistant message's exact span in full_text so templates that rewrite
-    # earlier turns (e.g. Qwen3.5 stripping <think></think> on non-final turns) never drift.
+    # Locate each trainable assistant message's exact span in full_text so templates that rewrite
+    # earlier turns never drift, while keeping history_assistant (trainable=False) masked to -100.
     spans: list[tuple[int, int]] = []
     eos_tok = getattr(adapter.tokenizer, "eos_token", None) or ""
     cursor = 0
     for msg in messages:
-        content = msg["content"]
+        content = str(msg["content"])
         pos = full_text.find(content, cursor)
         if pos == -1:
             continue
         end = pos + len(content)
         cursor = end
-        if msg["role"] == "assistant":
+        if msg["role"] == "assistant" and msg.get("trainable", True):
             for stop_tok in (eos_tok, "<turn|>", "<|im_end|>", "<|eot_id|>", "<end_of_turn>"):
                 if stop_tok and full_text.startswith(stop_tok, end):
                     end += len(stop_tok)

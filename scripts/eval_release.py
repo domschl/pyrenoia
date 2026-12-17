@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(ROOT / "scripts"))
 
+import eval_client_robustness
 import eval_ood
 import eval_real_research
 
@@ -181,6 +182,17 @@ def evaluate_gguf_target(
             device,
             one_shot=False,
         )
+        print(f"[eval] Running Client Robustness (24 multi-turn + 60 paraphrase + 16 abstain) on {label}...", flush=True)
+        rob_res = eval_client_robustness.evaluate_client_robustness(
+            adapter,
+            None,
+            wiki_idx,
+            device,
+            max_tool_turns=6,
+            compact_threshold_tokens=2600,
+            thorough=False,
+        )
+        rob_res.pop("traces", None)
         wiki_idx.close()
         wiki_idx = None
         if torch.cuda.is_available():
@@ -227,6 +239,7 @@ def evaluate_gguf_target(
         result["dsl"] = dsl_res
         result["ood"] = ood_res
         result["wiki"] = wiki_res
+        result["client_robustness"] = rob_res
         result["compaction_probe"] = compact_res
         return result
     finally:

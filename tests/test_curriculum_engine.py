@@ -1,0 +1,190 @@
+"""Unit tests for Epoch 3 Stage 1.2 curriculum axes, probes, verifier, dedup, generator, and shard packer."""
+
+from __future__ import annotations
+
+import json
+import math
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from pyrenoia.curriculum import (
+    COGNITIVE_AXES,
+    SeededLlamaGenerator,
+    TextDeduplicator,
+    compute_adaptive_weights,
+    evaluate_diagnostic_probes,
+    generate_diagnostic_probes,
+    generate_tier_a_axis_texts,
+    pack_texts_to_shards,
+    score_probe_response,
+    verify_record,
+)
+from pyrenoia.hf import HFGenerationResult
+from pyrenoia.train import PackedShardDataset
+
+
+class _SimpleTok:
+    eos_token_id = 1
+
+    def encode(self, text: str) -> list[int]:
+        return [min(100, (ord(c) % 90) + 2) for c in text]
+
+    def decode(self, ids: list[int], skip_special_tokens: bool = True) -> str:
+        return " ".join(str(i) for i in ids)
+
+
+class _ScriptedProbeAdapter:
+    def __init__(self, responses: list[str]) -> None:
+        self._responses = list(responses)
+
+    def generate_turn(
+        self,
+        messages: list[dict[str, str]],
+        *,
+        max_new_tokens: int = 96,
+        temperature: float = 0.0,
+        stop_strings: tuple[str, ...] = (),
+    ) -> HFGenerationResult:
+        text = self._responses.pop(0) if self._responses else ""
+        return HFGenerationResult(text=text, token_ids=[], prompt_tokens=5, generated_tokens=5)
+
+
+def test_compute_adaptive_weights_replay_and_weakness() -> None:
+    scores = {axis: 0.9 for axis in COGNITIVE_AXES}
+    scores["formal_logic"] = 0.1
+    scores["symbolic_dsl"] = 0.2
+
+    weights = compute_adaptive_weights(scores, replay_ratio=0.60, power=1.5, min_weight=0.04)
+    assert math.isclose(sum(weights.values()), 1.0, rel_tol=1e-6)
+    assert all(w >= 0.04 - 1e-9 for w in weights.values())
+    assert weights["formal_logic"] > weights["symbolic_dsl"] > weights["extract_1hop"]
+
+
+def test_generate_and_evaluate_diagnostic_probes() -> None:
+    probes_a = generate_diagnostic_probes(n_per_axis=2, seed=101)
+    probes_b = generate_diagnostic_probes(n_per_axis=2, seed=202)
+    assert len(probes_a) == len(COGNITIVE_AXES) * 2
+    assert probes_a[0].prompt != probes_b[0].prompt or probes_a[2].prompt != probes_b[2].prompt
+
+    responses = [
+        ("I cannot determine this from the passage." if p.should_abstain else p.expected_answer)
+        for p in probes_a
+    ]
+    adapter = _ScriptedProbeAdapter(responses)
+    report = evaluate_diagnostic_probes(adapter, probes_a)
+    assert math.isclose(report["mean_score"], 1.0)
+    assert report["n_probes"] == len(probes_a)
+    assert all(math.isclose(v, 1.0) for v in report["axis_scores"].values())
+
+    assert not score_probe_response("His favorite color is blue.", probes_a[-1])
+
+
+def test_verify_record_and_deduplicator() -> None:
+    valid = (
+        "<|think|>Multiply 6 by 7.<|/think|>"
+        '<|call|>calc(expr="6 * 7")<|/call|>'
+        "<|result|>42<|/result|>"
+        "The answer is 42 <|cite|>d123<|/cite|>."
+    )
+    ok, reason = verify_record(valid, retrieved_doc_ids={"d123"})
+    assert ok and reason == "ok"
+
+    ok_hal, reason_hal = verify_record(valid, retrieved_doc_ids={"d999"})
+    assert not ok_hal and "hallucinated_cite" in reason_hal
+
+    ok_unbal, reason_unbal = verify_record("<|think|>unclosed thought with enough characters here")
+    assert not ok_unbal and "unbalanced_tags" in reason_unbal
+
+    ok_bad_dsl, reason_bad_dsl = verify_record('Please run <|call|>calc(expr="1 / 0")<|/call|> now.')
+    assert not ok_bad_dsl and "dsl_error" in reason_bad_dsl
+
+    dedup = TextDeduplicator(jaccard_threshold=0.80)
+    kept = dedup.filter_unique(
+        [
+            "Evaporation occurs when liquid water absorbs heat and turns into water vapor.",
+            "evaporation occurs when liquid water absorbs heat and turns into water vapor.",
+            "Friction slows moving objects when two rough surfaces slide against each other.",
+        ]
+    )
+    assert len(kept) == 2
+
+
+@pytest.mark.parametrize("vocab_size", [16384, 151936])
+def test_tier_a_all_axes_and_pack_shards(tmp_path: Path, vocab_size: int) -> None:
+    tok = _SimpleTok()
+    for i, axis in enumerate(COGNITIVE_AXES):
+        texts = generate_tier_a_axis_texts(axis, count=6, seed=10 + i)
+        assert len(texts) >= 4, f"Too few Tier A texts for axis {axis}"
+        meta = pack_texts_to_shards(
+            texts,
+            tmp_path / axis,
+            tok,
+            vocab_size=vocab_size,
+            val_fraction=0.2,
+            seed=i,
+        )
+        assert meta["tokens_train"] > 0
+        ds = PackedShardDataset(tmp_path / axis, split="train", vocab_size=vocab_size)
+        assert ds.total_tokens == meta["tokens_train"]
+
+
+def test_seeded_llama_generator_concurrent_mock() -> None:
+    replies = [
+        "Evaporation turns liquid water into vapor when heated. Q: Why? A: Added thermal energy.",
+        "too short",
+        "Friction resists sliding motion between surfaces and creates heat. Q: Effect? A: Slows motion.",
+    ]
+    lock = threading.Lock()
+
+    class _MockHandler(BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args: Any) -> None:
+            return
+
+        def do_GET(self) -> None:
+            if self.path == "/health":
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(b'{"status":"ok"}')
+                return
+            if self.path == "/v1/models":
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(b'{"data":[{"id":"mock-teacher"}]}')
+                return
+            self.send_response(404)
+            self.end_headers()
+
+        def do_POST(self) -> None:
+            length = int(self.headers.get("Content-Length", "0"))
+            _ = self.rfile.read(length)
+            with lock:
+                text = replies.pop(0) if replies else "too short"
+            body = json.dumps(
+                {
+                    "choices": [{"message": {"role": "assistant", "content": text}}],
+                    "usage": {"prompt_tokens": 8, "completion_tokens": 12},
+                }
+            )
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(body.encode("utf-8"))
+
+    server = HTTPServer(("127.0.0.1", 0), _MockHandler)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        gen = SeededLlamaGenerator(f"http://127.0.0.1:{port}", concurrency=2)
+        seeds = [{"topic": "evaporation"}, {"topic": "noise"}, {"topic": "friction"}]
+        out = gen.generate_batch("syntax_semantics", seeds)
+        assert len(out) == 2
+    finally:
+        server.shutdown()
+        server.server_close()

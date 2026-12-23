@@ -103,30 +103,36 @@ Evaluate all three arms after WSD cooldown on the **locked unseen suites**:
 | **Stage 0** | **Repo Pivot & Tooling Hygiene:** Archive `v1.1.0`, prune Phase 2 legacy code, wire `llama_server_bin` / `gguf_dir` via `configs/sources.local.yaml`, establish Epoch 3 plan & green test suite. | **DONE** |
 | **Stage 1.1** | **Student Trainer & Distillation Harness:** Implemented compact dense GQA student (`src/pyrenoia/model/`), factorized embedding option, WSD plateau/cooldown trainer, `PackedShardDataset`/`MixedDomainBatcher`, online sparse top-$k$ KL distiller (`src/pyrenoia/train/`), `scripts/train_student.py`, and `configs/stage1_50m_arm_a_control.yaml`. **RTX 4070 Ti Eager Smoke Benchmark (`seq_len=2048`, `BF16`):** Standalone `50M` (`58.74M` tot / `50.35M` non-emb, `vocab=16384`, `mb=4`): **`56,649 tok/s`, `6.50 GiB` peak VRAM** (`~88 min` / `300M` tok). Factorized `50M` (`69.93M` tot / `50.35M` non-emb, `vocab=151936`, `d_emb=128`) + `Qwen/Qwen3-0.6B` online top-32 KL (`mb=1`): **`14,493 tok/s`, `7.12 GiB` peak VRAM** (`mb=2` OOMs on `12 GB`). | **DONE** |
 | **Stage 1.2** | **Adaptive Curriculum & Tier A/B/C Data Engine:** Implemented 7-axis taxonomy & `60/40` replay weakness-weighted mixer (`src/pyrenoia/curriculum/axes.py`), rotatable diagnostic probe runner (`probes.py`), deterministic tool/DSL/citation verifier & SHA-256 + 5-gram Jaccard deduplicator (`verifier.py`), Tier A procedural + concurrent Tier B/C `llama-server` seeded generator & `uint16`/`uint32` shard packer (`generator.py`), plus `scripts/build_epoch3_shards.py` and `scripts/run_diagnostic_probes.py`. | **DONE** |
-| **Stage 1.3** | **Execute Go/No-Go Arms A & B (`50M` @ `300M` tok):** Arm A (Control) vs. Arm B v1 (diagnosed `11M`-pool overfit & `skip_special_tokens`/turn-grouping bugs) vs. **Arm B v2** (fixed lockstep + `43.2M` pool + `20%` `general_en` anchor). **Strong Go-Signal** achieved by Arm B v2 in `1h36m` (results table below). Arm C (distillation) & Stage 1.4 (U-curve cadence) queued next. | **IN PROGRESS** |
-| **Stage 2** | **Scale Cognitive Core (`100M–150M`, `1B–2B` tok):** Escalate teacher quality (`1.7B → 4B → 12B`) dynamically on plateau rounds, add `<|notes|>` compaction and multi-turn coreference rounds. | `GATED ON 1.3` |
+| **Stage 1.3** | **Execute Go/No-Go Arms A, B, C (`50M` @ `300M` tok):** Arm A (Control), Arm B v1 (diagnosed `11M`-pool overfit & decode/turn-grouping bugs), **Arm B v2** (`43.2M` + `20%` `edu-en` + lockstep), and **Arm C v2** (`Qwen/Qwen3-0.6B` top-32 KL distillation, `55.3M` Qwen-template pool). **Stage 1.3 Decision: GO.** Results & distillation lesson logged in Section 5 below. | **DONE** |
+| **Stage 1.4** | **U-Curve Loop-Cadence Ablation (`K=1 / K=3 / K=10`, `50M` @ `300M` tok):** Add two-stage sensor (per-axis `val_loss` early → generative probes late) on the fast `16k` Arm B v2 stack (`56.5k tok/s`, `~1.6h`/arm) to measure accuracy vs. both tokens and total GPU-minutes. | `NEXT` |
+| **Stage 2** | **Scale Cognitive Core (`100M–150M`, `1B–2B` tok):** Combine Arm B v2's protocol lockstep with selective/aligned teacher distillation (masking KL on custom protocol tokens, or using `pyrenoia-qwen3-4b-v1.1.0` as protocol teacher), `<|notes|>` compaction, and optimal cadence $K^*$. | `GATED ON 1.4` |
 | **Stage 3** | **Live-Harness Integration & Release:** Validate full end-to-end cognitive core inside `src/pyrenoia/harness/` with `EmbeddingGemma 2` hybrid RAG and publish Epoch 3 findings. | `GATED ON 2` |
 
 ---
 
-## 5. Stage 1.3 Empirical Results (`50.35M` non-emb / `58.74M` total · `300M` tok · RTX 4070 Ti)
+## 5. Stage 1.3 Empirical Results (`50.35M` non-emb · `300M` tok · RTX 4070 Ti)
 
-| Benchmark (Locked Unseen Holdouts) | **Arm A (Control)** (`300M` static web) | **Arm B v1** (`11M` pool, overfit) | **Arm B v2** (Lockstep + `43.2M` + `20%` `edu-en`) | Delta vs. Arm A |
+| Benchmark (Locked Unseen Holdouts) | **Arm A (Control)** (`300M` static web) | **Arm B v1** (`11M`, overfit) | **Arm B v2** (`16k`, `43.2M` + `20%` `edu-en`) | **Arm C v2** (`Qwen3-0.6B` KL, `55.3M`) |
 | :--- | :---: | :---: | :---: | :---: |
-| **`val_loss` (R1 → R2 → R3 → Cool)** | `2.744 → 2.754` | `0.876 → 1.203 → 1.323 → 1.581` | **`1.753 → 1.602 → 1.571 → 1.172`** | Monotonic! |
-| **`pyrenoia-DSL` (`160` tasks)** | `1.9%` (`3/160`) | `13.8%` (`22/160`, R1) | **`65.6%` (`105/160`)** | **`+63.7pp`** |
-| `  symbolic / pipelines / logic / bindings` | `7.5/0/0/0%` | `2.5/0/52.5/0%` | **`100.0 / 97.5 / 65.0 / 0.0%`** | **`+92.5/+97.5/+65.0pp`** |
-| **Gate 2 Tool Syntax (`285` calls)** | `0.0%` (`0/0`) | `80.0%` (`4/5`) | **`98.6%` (`281/285`)** | **`+98.6pp`** |
-| **Gate 2 `calc` (`100`) / `Abstain` (`30`)** | `0.0%` / `0.0%` | `0.0%` / `0.0%` | **`64.0%` / `90.0%`** | **`+64.0 / +90.0pp`** |
-| **Gate 2 `Cite` / `Retrieval` (`90`)** | `0.0%` / `0.0%` | `0.0%` / `2.2%` | **`58.9%` / `14.4%`** (`11` hal) | **`+58.9 / +14.4pp`** |
-| **OOD `SQuAD v2` Cite / EM / Abstain** | `0.0 / 0.0 / 0.0%` | `0.0 / 0.0 / 0.0%` | **`50.0%` (`1` hal) / `10.0%` / `22.0%`** | **`+50 / +10 / +22pp`** |
-| **OOD `GSM8K` EM / Tool Syntax** | `6.0%` / `0/0` | `2.0%` / `88.9%` (`16/18`) | **`10.0%` (`5/50`) / `99.3%` (`134/135`)** | **`+4.0 / +99.3pp`** |
-| **Unseen Probes (fixed anti-echo, `seed=9999`)** | `1.2%` | — | **`9.5%`** (`multihop=41.7%`, `logic=25.0%`) | **`+8.3pp`** |
+| **Wall-Clock / Throughput / Peak VRAM** | `1h39m` / `56.5k` / `7.00G` | `1h37m` / `56.5k` / `7.00G` | **`1h36m` / `56.5k` / `7.00G`** | `5h48m` / `14.7k` / `7.64G` |
+| **`val_loss` (R1 → R2 → R3 → Cool)** | `2.744 → 2.754` | `0.876 → 1.203 → 1.323 → 1.581` | **`1.753 → 1.602 → 1.571 → 1.172`** | `1.656 → 1.518 → 1.462 → 1.826` |
+| **`pyrenoia-DSL` (`160` tasks)** | `1.9%` (`3/160`) | `13.8%` (`22/160`, R1) | **`65.6%` (`105/160`)** | `5.6%` (`9/160`) |
+| `  symbolic / pipelines / logic / bindings` | `7.5/0/0/0%` | `2.5/0/52.5/0%` | **`100.0 / 97.5 / 65.0 / 0.0%`** | `7.5 / 0.0 / 15.0 / 0.0%` |
+| **Gate 2 Tool Syntax** | `0.0%` (`0/0`) | `80.0%` (`4/5`) | **`98.6%` (`281/285`)** | `38.2%` (`21/55`) |
+| **Gate 2 `calc` (`100`) / `Abstain` (`30`)** | `0.0%` / `0.0%` | `0.0%` / `0.0%` | **`64.0%` / `90.0%`** | `0.0%` / `0.0%` |
+| **Gate 2 `Cite` / `Retrieval` (`90`)** | `0.0%` / `0.0%` | `0.0%` / `2.2%` | **`58.9%` / `14.4%`** (`11` hal) | `0.0%` / `1.1%` (`33` hal) |
+| **OOD `SQuAD v2` Cite / EM / Abstain** | `0.0 / 0.0 / 0.0%` | `0.0 / 0.0 / 0.0%` | **`50.0%` (`1` hal) / `10.0%`** / `22.0%` | `0.0%` (`27` hal) / `0.0%` / **`40.0%`** |
+| **OOD `GSM8K` EM / Tool Syntax** | `6.0%` / `0/0` | `2.0%` / `88.9%` | **`10.0%` / `99.3%` (`134/135`)** | `6.0%` / `68.2%` (`43/63`) |
+| **Unseen Probes (fixed anti-echo, `seed=9999`)** | `1.2%` | — | `9.5%` (`mh=41.7%`, `log=25.0%`) | **`15.5%`** (`ext=50%`, `syn=25%`, `mh=16.7%`) |
 
 ### Key Stage 1.3 Findings
-1. **Decisive hypothesis confirmation:** Fixing only data provenance, format lockstep, and curriculum targeting jumped `50M` from-scratch `pyrenoia-DSL` from `1.9% → 65.6%` (`100%` symbolic, `97.5%` pipelines, `65%` logic), Gate 2 tool syntax from `0% → 98.6%`, abstention from `0% → 90%`, and OOD `SQuAD v2` target-doc citation from `0% → 50%` (1 hallucination) — all in **`96 minutes`** on one `12 GB` GPU.
-2. **Pool-diversity floor:** Recycling `11M` tokens `27×` (Arm B v1) caused severe overfitting (`val_loss: 0.876 → 1.581`). Expanding to `43.2M` unique mixed-provenance tokens + `20%` `general_en` anchor (Arm B v2) restored healthy monotonic decay (`1.753 → 1.172`).
-3. **Blind-sensor validation:** Generative probes scored `0.0%` across all 7 axes after Round 1 (`83.6M` tok), confirming the need for a **two-stage sensor** (per-axis `val_loss` early → generative probes late) in tighter adaptive loops.
+1. **Decisive Go-Signal (Arm B v2):** Fixing only data provenance, format lockstep, and curriculum targeting jumped `50M` from-scratch `pyrenoia-DSL` from `1.9% → 65.6%` (`100%` symbolic, `97.5%` pipelines, `65%` logic), Gate 2 tool syntax from `0% → 98.6%`, abstention from `0% → 90%`, and OOD `SQuAD v2` target-doc citation from `0% → 50%` (1 hallucination) — all in **`96 minutes`** on one `12 GB` GPU.
+2. **Distillation is complementary, NOT drop-in (Arm C v2):**
+   - **Where `Qwen3-0.6B` KL won decisively:** lower plateau `val_loss` (`1.462` vs. `1.571`), stronger **unseen reading/language probes** (`15.5%` vs. `9.5%`; `extract_1hop` reached `75%` in Round 2 / `50%` unseen vs. `0%` in Arm B v2), and higher **OOD `SQuAD v2` abstention** (`40.0%` vs. `22.0%`).
+   - **Why `pyrenoia-DSL` & tools collapsed:** `Qwen3-0.6B` has **no knowledge of `pyrenoia`'s custom `<|think|>` / `<|call|>` / `<|cite|>` markers** (it uses `<think>` without pipes). Applying `alpha=0.5` KL indiscriminately on protocol tokens fought the CE loss and taught the student to emit `<think>\nYou are pyrenoia...` instead of `<|call|>`.
+   - **Design rule for Stage 2:** Mask KL distillation loss to `0.0` on custom protocol/tool/DSL sequences (or distill from a protocol-aligned teacher like `pyrenoia-qwen3-4b-v1.1.0`), keeping `CE` pure on tool trajectories.
+3. **Pool-diversity floor:** Recycling `11M` tokens `27×` (Arm B v1) caused severe overfitting (`val_loss: 0.876 → 1.581`). Expanding to `43.2M` unique tokens + `20%` `general_en` anchor (Arm B v2) restored healthy monotonic decay (`1.753 → 1.172`).
+4. **Blind-sensor validation:** Generative probes scored `0.0%` across all 7 axes after Round 1 (`83.6M` tok) in Arm B v2, confirming the need for a **two-stage sensor** (per-axis `val_loss` early → generative probes late) in Stage 1.4.
 
 ---
 

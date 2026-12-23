@@ -93,7 +93,11 @@ class StudentModelAdapter:
         return list(enc)
 
     def _decode_ids(self, ids: list[int]) -> str:
-        return str(self.tokenizer.decode(ids, skip_special_tokens=True))
+        # Keep protocol markers (<|think|>, <|call|>, <|cite|>, ...) which are special tokens in 16k BPE
+        text = str(self.tokenizer.decode(ids, skip_special_tokens=False))
+        for drop in ("<|bos|>", "<|eos|>", "<|pad|>", "<|endoftext|>"):
+            text = text.replace(drop, "")
+        return text
 
     @torch.no_grad()
     def generate_turn(

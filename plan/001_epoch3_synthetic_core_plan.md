@@ -103,6 +103,42 @@ Evaluate all three arms after WSD cooldown on the **locked unseen suites**:
 | **Stage 0** | **Repo Pivot & Tooling Hygiene:** Archive `v1.1.0`, prune Phase 2 legacy code, wire `llama_server_bin` / `gguf_dir` via `configs/sources.local.yaml`, establish Epoch 3 plan & green test suite. | **DONE** |
 | **Stage 1.1** | **Student Trainer & Distillation Harness:** Implemented compact dense GQA student (`src/pyrenoia/model/`), factorized embedding option, WSD plateau/cooldown trainer, `PackedShardDataset`/`MixedDomainBatcher`, online sparse top-$k$ KL distiller (`src/pyrenoia/train/`), `scripts/train_student.py`, and `configs/stage1_50m_arm_a_control.yaml`. **RTX 4070 Ti Eager Smoke Benchmark (`seq_len=2048`, `BF16`):** Standalone `50M` (`58.74M` tot / `50.35M` non-emb, `vocab=16384`, `mb=4`): **`56,649 tok/s`, `6.50 GiB` peak VRAM** (`~88 min` / `300M` tok). Factorized `50M` (`69.93M` tot / `50.35M` non-emb, `vocab=151936`, `d_emb=128`) + `Qwen/Qwen3-0.6B` online top-32 KL (`mb=1`): **`14,493 tok/s`, `7.12 GiB` peak VRAM** (`mb=2` OOMs on `12 GB`). | **DONE** |
 | **Stage 1.2** | **Adaptive Curriculum & Tier A/B/C Data Engine:** Implemented 7-axis taxonomy & `60/40` replay weakness-weighted mixer (`src/pyrenoia/curriculum/axes.py`), rotatable diagnostic probe runner (`probes.py`), deterministic tool/DSL/citation verifier & SHA-256 + 5-gram Jaccard deduplicator (`verifier.py`), Tier A procedural + concurrent Tier B/C `llama-server` seeded generator & `uint16`/`uint32` shard packer (`generator.py`), plus `scripts/build_epoch3_shards.py` and `scripts/run_diagnostic_probes.py`. | **DONE** |
-| **Stage 1.3** | **Execute Go/No-Go Arms A, B, C (`50M` @ `300M` tok):** Run all three arms, evaluate on locked holdouts, and record decision gate results. | `TODO` |
+| **Stage 1.3** | **Execute Go/No-Go Arms A & B (`50M` @ `300M` tok):** Arm A (Control) vs. Arm B v1 (diagnosed `11M`-pool overfit & `skip_special_tokens`/turn-grouping bugs) vs. **Arm B v2** (fixed lockstep + `43.2M` pool + `20%` `general_en` anchor). **Strong Go-Signal** achieved by Arm B v2 in `1h36m` (results table below). Arm C (distillation) & Stage 1.4 (U-curve cadence) queued next. | **IN PROGRESS** |
 | **Stage 2** | **Scale Cognitive Core (`100M–150M`, `1B–2B` tok):** Escalate teacher quality (`1.7B → 4B → 12B`) dynamically on plateau rounds, add `<|notes|>` compaction and multi-turn coreference rounds. | `GATED ON 1.3` |
 | **Stage 3** | **Live-Harness Integration & Release:** Validate full end-to-end cognitive core inside `src/pyrenoia/harness/` with `EmbeddingGemma 2` hybrid RAG and publish Epoch 3 findings. | `GATED ON 2` |
+
+---
+
+## 5. Stage 1.3 Empirical Results (`50.35M` non-emb / `58.74M` total · `300M` tok · RTX 4070 Ti)
+
+| Benchmark (Locked Unseen Holdouts) | **Arm A (Control)** (`300M` static web) | **Arm B v1** (`11M` pool, overfit) | **Arm B v2** (Lockstep + `43.2M` + `20%` `edu-en`) | Delta vs. Arm A |
+| :--- | :---: | :---: | :---: | :---: |
+| **`val_loss` (R1 → R2 → R3 → Cool)** | `2.744 → 2.754` | `0.876 → 1.203 → 1.323 → 1.581` | **`1.753 → 1.602 → 1.571 → 1.172`** | Monotonic! |
+| **`pyrenoia-DSL` (`160` tasks)** | `1.9%` (`3/160`) | `13.8%` (`22/160`, R1) | **`65.6%` (`105/160`)** | **`+63.7pp`** |
+| `  symbolic / pipelines / logic / bindings` | `7.5/0/0/0%` | `2.5/0/52.5/0%` | **`100.0 / 97.5 / 65.0 / 0.0%`** | **`+92.5/+97.5/+65.0pp`** |
+| **Gate 2 Tool Syntax (`285` calls)** | `0.0%` (`0/0`) | `80.0%` (`4/5`) | **`98.6%` (`281/285`)** | **`+98.6pp`** |
+| **Gate 2 `calc` (`100`) / `Abstain` (`30`)** | `0.0%` / `0.0%` | `0.0%` / `0.0%` | **`64.0%` / `90.0%`** | **`+64.0 / +90.0pp`** |
+| **Gate 2 `Cite` / `Retrieval` (`90`)** | `0.0%` / `0.0%` | `0.0%` / `2.2%` | **`58.9%` / `14.4%`** (`11` hal) | **`+58.9 / +14.4pp`** |
+| **OOD `SQuAD v2` Cite / EM / Abstain** | `0.0 / 0.0 / 0.0%` | `0.0 / 0.0 / 0.0%` | **`50.0%` (`1` hal) / `10.0%` / `22.0%`** | **`+50 / +10 / +22pp`** |
+| **OOD `GSM8K` EM / Tool Syntax** | `6.0%` / `0/0` | `2.0%` / `88.9%` (`16/18`) | **`10.0%` (`5/50`) / `99.3%` (`134/135`)** | **`+4.0 / +99.3pp`** |
+| **Unseen Probes (fixed anti-echo, `seed=9999`)** | `1.2%` | — | **`9.5%`** (`multihop=41.7%`, `logic=25.0%`) | **`+8.3pp`** |
+
+### Key Stage 1.3 Findings
+1. **Decisive hypothesis confirmation:** Fixing only data provenance, format lockstep, and curriculum targeting jumped `50M` from-scratch `pyrenoia-DSL` from `1.9% → 65.6%` (`100%` symbolic, `97.5%` pipelines, `65%` logic), Gate 2 tool syntax from `0% → 98.6%`, abstention from `0% → 90%`, and OOD `SQuAD v2` target-doc citation from `0% → 50%` (1 hallucination) — all in **`96 minutes`** on one `12 GB` GPU.
+2. **Pool-diversity floor:** Recycling `11M` tokens `27×` (Arm B v1) caused severe overfitting (`val_loss: 0.876 → 1.581`). Expanding to `43.2M` unique mixed-provenance tokens + `20%` `general_en` anchor (Arm B v2) restored healthy monotonic decay (`1.753 → 1.172`).
+3. **Blind-sensor validation:** Generative probes scored `0.0%` across all 7 axes after Round 1 (`83.6M` tok), confirming the need for a **two-stage sensor** (per-axis `val_loss` early → generative probes late) in tighter adaptive loops.
+
+---
+
+## 6. Research Notes & Theoretical Corollaries (For Follow-Up)
+
+1. **The Asymmetric-Ratchet Corollary (Early-Stage RSI as a Data-Engine Problem):**
+   - If data quality and state-targeted curricula dominate architecture by `10×–100×`, early-stage generational self-improvement is primarily a **data-synthesis and curriculum-selection problem**, not an architectural breakthrough.
+   - Compounding without **Model Collapse** requires an asymmetric ratchet: `Quality(Gen_N + Test-Time Compute + Verifier) > Quality(Gen_N 1-shot)`.
+2. **Anti-Collapse Entropy Sources:**
+   - **Passive semantic entropy:** Curated human/world text anchoring pragmatics, nuance, and OOD phrasing.
+   - **Active causal entropy:** Executable **world-simulators** (physics engines, code sandboxes, interactive environments) turning prediction errors into grounded training data.
+   - **3-Rung Formal Verifier Ladder:** (1) `pyrenoia-DSL` + `prove(...)` (compact, `50M–150M`-friendly) → (2) sandboxed Python + unit/property tests + simulator APIs → (3) **Lean 4 + `Mathlib` / `PhysLib`** (unbounded, zero-false-positive formal ceiling).
+3. **The Loop-Cadence U-Curve Hypothesis:**
+   - The compute and data required per capability jump depend strongly on the **train → eval → synthesize** feedback cadence $K$, with a **U-shaped optimum**: too coarse wastes gradients on stale/saturated axes; too tight incurs eval/synthesis overhead, noisy-sensor thrashing, and optimizer moment lag.
+   - Measuring accuracy against **both training tokens and total GPU-minutes** across $K \in \{1, 3, 10\}$ (with a two-stage `val_loss` → probe sensor) empirically locates $K^*$ and diagnoses where architectural/optimizer updates (e.g., fast/slow weights, lower-inertia updates) would help most.

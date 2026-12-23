@@ -52,7 +52,11 @@ def _load_tokenizer(path_or_id: str) -> Any:
     return AutoTokenizer.from_pretrained(path_or_id, trust_remote_code=False)
 
 
-def _collect_human_anchor(limit_per_axis: int, seed: int) -> dict[str, list[str]]:
+def _collect_human_anchor(
+    limit_per_axis: int,
+    seed: int,
+    tokenizer: Any = None,
+) -> dict[str, list[str]]:
     """Collect vetted human-curated anchor trajectories mapped onto the 7 cognitive axes."""
     buckets: dict[str, list[str]] = {axis: [] for axis in COGNITIVE_AXES}
     files = load_cached_public_tool_files()
@@ -64,7 +68,7 @@ def _collect_human_anchor(limit_per_axis: int, seed: int) -> dict[str, list[str]
     sq_files = files.get("rag-squad-v2") or []
     if sq_files:
         for turns in iter_squad_v2_trajectories(sq_files, limit=limit_per_axis * 3, seed=seed):
-            text = format_turns_as_text(turns)
+            text = format_turns_as_text(turns, tokenizer=tokenizer)
             is_abstain = any(
                 m in text.lower()
                 for m in ("cannot find", "could not find", "not mentioned", "does not state", "not provided")
@@ -79,32 +83,56 @@ def _collect_human_anchor(limit_per_axis: int, seed: int) -> dict[str, list[str]
     hp_files = files.get("rag-hotpotqa") or []
     if hp_files:
         for turns in iter_hotpotqa_trajectories(hp_files, limit=limit_per_axis, seed=seed):
-            buckets["multihop"].append(format_turns_as_text(turns))
+            buckets["multihop"].append(format_turns_as_text(turns, tokenizer=tokenizer))
     drop_files = files.get("rag-drop") or []
     if drop_files and len(buckets["multihop"]) < limit_per_axis:
         rem = limit_per_axis - len(buckets["multihop"])
         for turns in iter_drop_trajectories(drop_files, limit=rem, seed=seed):
-            buckets["multihop"].append(format_turns_as_text(turns))
+            buckets["multihop"].append(format_turns_as_text(turns, tokenizer=tokenizer))
 
     # GSM8K + SVAMP -> symbolic_dsl
     gsm_files = files.get("math-gsm8k") or []
     if gsm_files:
         half = limit_per_axis // 2
         for turns in iter_gsm8k_trajectories(gsm_files, limit=half):
-            buckets["symbolic_dsl"].append(format_turns_as_text(turns))
+            buckets["symbolic_dsl"].append(format_turns_as_text(turns, tokenizer=tokenizer))
     svamp_files = files.get("math-svamp") or []
     if svamp_files and len(buckets["symbolic_dsl"]) < limit_per_axis:
         rem = limit_per_axis - len(buckets["symbolic_dsl"])
         for turns in iter_svamp_trajectories(svamp_files, limit=rem, seed=seed):
-            buckets["symbolic_dsl"].append(format_turns_as_text(turns))
+            buckets["symbolic_dsl"].append(format_turns_as_text(turns, tokenizer=tokenizer))
 
     # smoltalk -> syntax_semantics
     st_files = files.get("sft-smoltalk") or []
     if st_files:
         for turns in iter_smoltalk_trajectories(st_files, limit=limit_per_axis):
-            buckets["syntax_semantics"].append(format_turns_as_text(turns))
+            buckets["syntax_semantics"].append(format_turns_as_text(turns, tokenizer=tokenizer))
 
     return buckets
+
+
+def _collect_general_en_texts(n_docs: int, seed: int) -> list[str]:
+    import pyarrow.parquet as pq
+
+    files = load_cached_public_tool_files()
+    wiki_files = files.get("wiki-simple") or []
+    if not wiki_files or n_docs <= 0:
+        return []
+    table = pq.read_table(wiki_files[0], columns=["title", "text"])
+    titles = table.column("title").to_pylist()
+    texts = table.column("text").to_pylist()
+    indices = list(range(len(texts)))
+    random.Random(seed).shuffle(indices)
+    out: list[str] = []
+    for idx in indices:
+        body = str(texts[idx] or "").strip()
+        if len(body) < 120:
+            continue
+        title = str(titles[idx] or "").strip()
+        out.append(f"# {title}\n{body}" if title else body)
+        if len(out) >= n_docs:
+            break
+    return out
 
 
 def main() -> int:
@@ -115,6 +143,7 @@ def main() -> int:
     parser.add_argument("--samples-per-axis", type=int, default=2000)
     parser.add_argument("--human-samples-per-axis", type=int, default=1500)
     parser.add_argument("--no-human-anchor", action="store_true")
+    parser.add_argument("--general-en-docs", type=int, default=0, help="Pack N SimpleWiki docs into general_en.")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--val-fraction", type=float, default=0.05)
     parser.add_argument("--llama-target", type=str, default=None, help="Optional GGUF path or http:// URL.")
@@ -129,7 +158,7 @@ def main() -> int:
     human_buckets: dict[str, list[str]] = (
         {axis: [] for axis in COGNITIVE_AXES}
         if args.no_human_anchor or args.human_samples_per_axis <= 0
-        else _collect_human_anchor(args.human_samples_per_axis, args.seed)
+        else _collect_human_anchor(args.human_samples_per_axis, args.seed, tokenizer=tokenizer)
     )
 
     llama_gen: SeededLlamaGenerator | None = None
@@ -151,7 +180,9 @@ def main() -> int:
 
     try:
         for i, axis in enumerate(COGNITIVE_AXES):
-            tier_a = generate_tier_a_axis_texts(axis, args.samples_per_axis, seed=args.seed + i * 100)
+            tier_a = generate_tier_a_axis_texts(
+                axis, args.samples_per_axis, seed=args.seed + i * 100, tokenizer=tokenizer
+            )
             human = human_buckets.get(axis, [])
             texts = dedup.filter_unique(tier_a + human)
 
@@ -182,6 +213,22 @@ def main() -> int:
                 f"[{axis}] train={meta['tokens_train']:,} tok ({meta['docs_train']} docs) | "
                 f"val={meta['tokens_val']:,} tok | src(A={len(tier_a)}, H={len(human)}, L={n_llama})"
             )
+        if args.general_en_docs > 0:
+            gen_texts = _collect_general_en_texts(args.general_en_docs, args.seed + 999)
+            if gen_texts:
+                gen_meta = pack_texts_to_shards(
+                    gen_texts,
+                    args.out_root / "general_en",
+                    tokenizer,
+                    vocab_size=args.vocab_size,
+                    val_fraction=args.val_fraction,
+                    seed=args.seed + 999,
+                )
+                manifest["axes"]["general_en"] = gen_meta
+                print(
+                    f"[general_en] train={gen_meta['tokens_train']:,} tok ({gen_meta['docs_train']} docs) | "
+                    f"val={gen_meta['tokens_val']:,} tok"
+                )
     finally:
         if llama_gen is not None:
             llama_gen.adapter.close()

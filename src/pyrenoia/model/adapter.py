@@ -95,7 +95,7 @@ class StudentModelAdapter:
     def _decode_ids(self, ids: list[int]) -> str:
         # Keep protocol markers (<|think|>, <|call|>, <|cite|>, ...) which are special tokens in 16k BPE
         text = str(self.tokenizer.decode(ids, skip_special_tokens=False))
-        for drop in ("<|bos|>", "<|eos|>", "<|pad|>", "<|endoftext|>"):
+        for drop in ("<|bos|>", "<|eos|>", "<|pad|>", "<|endoftext|>", "<|im_end|>", "<|im_start|>"):
             text = text.replace(drop, "")
         return text
 

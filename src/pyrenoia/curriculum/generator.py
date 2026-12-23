@@ -19,8 +19,6 @@ from pyrenoia.synthetic.dsl_gen import generate_dsl_tasks
 from pyrenoia.synthetic.logic_gen import generate_logic_tasks
 from pyrenoia.synthetic.retrieval_gen import generate_retrieval_tasks
 from pyrenoia.tools.protocol import (
-    ASSISTANT_END,
-    ASSISTANT_START,
     CALL_END,
     CALL_START,
     EOS_TOKEN,
@@ -28,8 +26,6 @@ from pyrenoia.tools.protocol import (
     RESULT_START,
     THINK_END,
     THINK_START,
-    USER_END,
-    USER_START,
     Turn,
     format_turn,
 )
@@ -78,19 +74,14 @@ _AXIS_PROMPTS: dict[str, str] = {
 }
 
 
-def format_turns_as_text(turns: list[Turn]) -> str:
-    """Render protocol Turns matching run_harness_rollout() + StudentModelAdapter.render_messages().
-
-    - system / user emit verbatim markers.
-    - result is wrapped as a user message: <|user|><|result|>...<|/result|><|/user|>.
-    - consecutive think/call/assistant segments are grouped into one <|assistant|>...<|/assistant|> turn.
-    """
-    lines: list[str] = []
+def _turns_to_messages(turns: list[Turn]) -> list[dict[str, str]]:
+    """Group protocol Turns into canonical chat messages matching run_harness_rollout()."""
+    messages: list[dict[str, str]] = []
     pending_assistant: list[str] = []
 
     def _flush_assistant() -> None:
         if pending_assistant:
-            lines.append(f"{ASSISTANT_START}{''.join(pending_assistant)}{ASSISTANT_END}")
+            messages.append({"role": "assistant", "content": "".join(pending_assistant)})
             pending_assistant.clear()
 
     for turn in turns:
@@ -105,16 +96,34 @@ def format_turns_as_text(turns: list[Turn]) -> str:
             _flush_assistant()
         elif role == "result":
             _flush_assistant()
-            lines.append(f"{USER_START}{RESULT_START}{turn.content}{RESULT_END}{USER_END}")
+            messages.append({"role": "user", "content": f"{RESULT_START}{turn.content}{RESULT_END}"})
         else:
             _flush_assistant()
-            lines.append(format_turn(turn))
+            messages.append({"role": role, "content": turn.content})
 
     _flush_assistant()
-    return "\n".join(lines)
+    return messages
 
 
-def _gen_coreference_texts(count: int, rng: random.Random) -> list[str]:
+def format_turns_as_text(turns: list[Turn], tokenizer: Any = None) -> str:
+    """Render protocol Turns matching run_harness_rollout() + StudentModelAdapter.render_messages().
+
+    When `tokenizer` exposes a `chat_template`, renders via `apply_chat_template(..., add_generation_prompt=False)`
+    for exact lockstep with Qwen/HF teacher tokenizers. Otherwise uses pyrenoia's plain protocol markers.
+    """
+    messages = _turns_to_messages(turns)
+    if tokenizer is not None and getattr(tokenizer, "chat_template", None):
+        return str(
+            tokenizer.apply_chat_template(
+                messages,
+                tokenize=False,
+                add_generation_prompt=False,
+            )
+        )
+    return "\n".join(format_turn(Turn(role=m["role"], content=m["content"])) for m in messages)
+
+
+def _gen_coreference_texts(count: int, rng: random.Random, tokenizer: Any = None) -> list[str]:
     out: list[str] = []
     for _ in range(count):
         a, b = rng.sample(_COREF_NAMES, 2)
@@ -132,11 +141,11 @@ def _gen_coreference_texts(count: int, rng: random.Random) -> list[str]:
             Turn(role="think", content=f"Track {obj}: {p1} -> {p2} ({b}) -> {p3} ({a})."),
             Turn(role="assistant", content=f"The {obj} is in the {p3}."),
         ]
-        out.append(format_turns_as_text(turns))
+        out.append(format_turns_as_text(turns, tokenizer=tokenizer))
     return out
 
 
-def _gen_syntax_semantics_texts(count: int, rng: random.Random) -> list[str]:
+def _gen_syntax_semantics_texts(count: int, rng: random.Random, tokenizer: Any = None) -> list[str]:
     out: list[str] = []
     for _ in range(count):
         topic, explanation = rng.choice(_SYN_TOPICS)
@@ -154,11 +163,17 @@ def _gen_syntax_semantics_texts(count: int, rng: random.Random) -> list[str]:
             ),
             Turn(role="assistant", content=f"{topic.capitalize()} occurs because {explanation}."),
         ]
-        out.append(format_turns_as_text(turns))
+        out.append(format_turns_as_text(turns, tokenizer=tokenizer))
     return out
 
 
-def generate_tier_a_axis_texts(axis: str, count: int, *, seed: int = 42) -> list[str]:
+def generate_tier_a_axis_texts(
+    axis: str,
+    count: int,
+    *,
+    seed: int = 42,
+    tokenizer: Any = None,
+) -> list[str]:
     """Generate verified CPU procedural training texts for any of the 7 cognitive axes."""
     if axis not in COGNITIVE_AXES:
         raise ValueError(f"Unknown cognitive axis {axis!r}; expected one of {COGNITIVE_AXES}")
@@ -166,15 +181,15 @@ def generate_tier_a_axis_texts(axis: str, count: int, *, seed: int = 42) -> list
 
     if axis == "formal_logic":
         tasks = generate_logic_tasks(count, depths=(2, 3, 4), split="train", seed=seed, cot=True, open_vocab=True)
-        return [format_turns_as_text(t.turns) for t in tasks]
+        return [format_turns_as_text(t.turns, tokenizer=tokenizer) for t in tasks]
 
     if axis == "symbolic_dsl":
         n_dsl = count // 2
         n_calc = count - n_dsl
         dsl_tasks = generate_dsl_tasks(n_dsl, seed=seed, varied=True)
         calc_tasks = generate_calc_tasks(n_calc, seed=seed + 1, varied=True)
-        out = [format_turns_as_text(t.turns) for t in dsl_tasks]
-        out.extend(format_turns_as_text(t.turns) for t in calc_tasks)
+        out = [format_turns_as_text(t.turns, tokenizer=tokenizer) for t in dsl_tasks]
+        out.extend(format_turns_as_text(t.turns, tokenizer=tokenizer) for t in calc_tasks)
         return out
 
     if axis in {"extract_1hop", "multihop", "epistemic"}:
@@ -186,12 +201,12 @@ def generate_tier_a_axis_texts(axis: str, count: int, *, seed: int = 42) -> list
             selected = [t for t in ret_tasks if t.category in {"retrieval_2hop", "retrieval_calc"}]
         else:
             selected = [t for t in ret_tasks if t.should_abstain]
-        return [format_turns_as_text(t.turns) for t in selected[:count]]
+        return [format_turns_as_text(t.turns, tokenizer=tokenizer) for t in selected[:count]]
 
     if axis == "coreference":
-        return _gen_coreference_texts(count, rng)
+        return _gen_coreference_texts(count, rng, tokenizer=tokenizer)
 
-    return _gen_syntax_semantics_texts(count, rng)
+    return _gen_syntax_semantics_texts(count, rng, tokenizer=tokenizer)
 
 
 class SeededLlamaGenerator:

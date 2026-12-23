@@ -160,6 +160,28 @@ def test_format_turns_as_text_matches_harness_lockstep() -> None:
         "<|assistant|>4<|/assistant|>",
     ]
 
+    class _MockChatTok:
+        chat_template = "mock"
+
+        def __init__(self) -> None:
+            self.called_with: list[dict[str, str]] = []
+
+        def apply_chat_template(
+            self,
+            messages: list[dict[str, str]],
+            *,
+            tokenize: bool = False,
+            add_generation_prompt: bool = False,
+        ) -> str:
+            assert not tokenize and not add_generation_prompt
+            self.called_with = messages
+            return "||".join(f"{m['role']}:{m['content']}" for m in messages)
+
+    mock_tok = _MockChatTok()
+    chat_rendered = format_turns_as_text(turns, tokenizer=mock_tok)
+    assert len(mock_tok.called_with) == 5
+    assert chat_rendered.startswith("system:sys||user:2+2?||assistant:<|think|>compute<|/think|>")
+
 
 def test_seeded_llama_generator_concurrent_mock() -> None:
     replies = [

@@ -16,6 +16,7 @@ from tokenizers import Tokenizer
 
 from pyrenoia.config import load_yaml
 from pyrenoia.curriculum import (
+    COGNITIVE_AXES,
     compute_adaptive_weights,
     evaluate_diagnostic_probes,
     generate_diagnostic_probes,
@@ -147,11 +148,19 @@ def main() -> int:
             )
             log_entry["probe_axis_scores"] = probe_report["axis_scores"]
             log_entry["probe_mean"] = probe_report["mean_score"]
-            current_weights = compute_adaptive_weights(
+            anchor_domains = {k: v for k, v in current_weights.items() if k not in COGNITIVE_AXES}
+            anchor_sum = min(0.95, max(0.0, sum(anchor_domains.values())))
+            prev_axes = {k: v for k, v in current_weights.items() if k in COGNITIVE_AXES} or None
+            new_axes = compute_adaptive_weights(
                 probe_report["axis_scores"],
-                prev_weights=current_weights,
+                prev_weights=prev_axes,
                 replay_ratio=args.replay_ratio,
             )
+            axis_scale = 1.0 - anchor_sum
+            current_weights = {
+                **anchor_domains,
+                **{k: v * axis_scale for k, v in new_axes.items()},
+            }
             print(f"[round {r + 1}] probe mean={probe_report['mean_score']:.3f}", flush=True)
 
         round_logs.append(log_entry)

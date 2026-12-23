@@ -138,6 +138,29 @@ def test_tier_a_all_axes_and_pack_shards(tmp_path: Path, vocab_size: int) -> Non
         assert ds.total_tokens == meta["tokens_train"]
 
 
+def test_format_turns_as_text_matches_harness_lockstep() -> None:
+    from pyrenoia.curriculum import format_turns_as_text
+    from pyrenoia.tools.protocol import Turn
+
+    turns = [
+        Turn(role="system", content="sys"),
+        Turn(role="user", content="2+2?"),
+        Turn(role="think", content="compute"),
+        Turn(role="call", content='calc(expr="2+2")'),
+        Turn(role="result", content="4"),
+        Turn(role="assistant", content="4"),
+    ]
+    rendered = format_turns_as_text(turns)
+    lines = rendered.splitlines()
+    assert lines == [
+        "<|system|>sys<|/system|>",
+        "<|user|>2+2?<|/user|>",
+        '<|assistant|><|think|>compute<|/think|><|call|>calc(expr="2+2")<|/call|><|/assistant|>',
+        "<|user|><|result|>4<|/result|><|/user|>",
+        "<|assistant|>4<|/assistant|>",
+    ]
+
+
 def test_seeded_llama_generator_concurrent_mock() -> None:
     replies = [
         "Evaporation turns liquid water into vapor when heated. Q: Why? A: Added thermal energy.",

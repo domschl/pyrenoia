@@ -18,7 +18,21 @@ from pyrenoia.synthetic.calc_gen import generate_calc_tasks
 from pyrenoia.synthetic.dsl_gen import generate_dsl_tasks
 from pyrenoia.synthetic.logic_gen import generate_logic_tasks
 from pyrenoia.synthetic.retrieval_gen import generate_retrieval_tasks
-from pyrenoia.tools.protocol import EOS_TOKEN, Turn, format_turn
+from pyrenoia.tools.protocol import (
+    ASSISTANT_END,
+    ASSISTANT_START,
+    CALL_END,
+    CALL_START,
+    EOS_TOKEN,
+    RESULT_END,
+    RESULT_START,
+    THINK_END,
+    THINK_START,
+    USER_END,
+    USER_START,
+    Turn,
+    format_turn,
+)
 
 _COREF_NAMES = ("Elena", "Marcus", "Nadia", "Tomas", "Linnea", "Devon", "Sora", "Caleb", "Maren", "Oskar")
 _COREF_PLACES = ("Harbor Office", "North Depot", "West Lab", "River Library", "Glass Annex", "Hill Station")
@@ -65,8 +79,39 @@ _AXIS_PROMPTS: dict[str, str] = {
 
 
 def format_turns_as_text(turns: list[Turn]) -> str:
-    """Render a list of protocol Turns into a clean plain-text training document."""
-    return "\n".join(format_turn(t) for t in turns)
+    """Render protocol Turns matching run_harness_rollout() + StudentModelAdapter.render_messages().
+
+    - system / user emit verbatim markers.
+    - result is wrapped as a user message: <|user|><|result|>...<|/result|><|/user|>.
+    - consecutive think/call/assistant segments are grouped into one <|assistant|>...<|/assistant|> turn.
+    """
+    lines: list[str] = []
+    pending_assistant: list[str] = []
+
+    def _flush_assistant() -> None:
+        if pending_assistant:
+            lines.append(f"{ASSISTANT_START}{''.join(pending_assistant)}{ASSISTANT_END}")
+            pending_assistant.clear()
+
+    for turn in turns:
+        role = turn.role
+        if role == "think":
+            pending_assistant.append(f"{THINK_START}{turn.content}{THINK_END}")
+        elif role == "call":
+            pending_assistant.append(f"{CALL_START}{turn.content}{CALL_END}")
+            _flush_assistant()
+        elif role == "assistant":
+            pending_assistant.append(turn.content)
+            _flush_assistant()
+        elif role == "result":
+            _flush_assistant()
+            lines.append(f"{USER_START}{RESULT_START}{turn.content}{RESULT_END}{USER_END}")
+        else:
+            _flush_assistant()
+            lines.append(format_turn(turn))
+
+    _flush_assistant()
+    return "\n".join(lines)
 
 
 def _gen_coreference_texts(count: int, rng: random.Random) -> list[str]:

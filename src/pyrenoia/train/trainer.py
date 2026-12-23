@@ -101,7 +101,7 @@ def _evaluate(
     model.eval()
     total_loss = 0.0
     for _ in range(eval_batches):
-        batch = val_batcher.next_batch(batch_size, seq_len).to(device, non_blocking=True)
+        batch = val_batcher.next_batch(batch_size, seq_len)[:, :seq_len].to(device, non_blocking=True)
         with torch.amp.autocast(device_type=device.type, dtype=torch.bfloat16, enabled=use_bf16):
             _, loss = model(batch, labels=batch, return_logits=False)
         assert loss is not None
@@ -198,7 +198,9 @@ def train_student(
         kl_acc = 0.0
 
         for _ in range(cfg.grad_accum_steps):
-            batch = train_batcher.next_batch(cfg.micro_batch_size, cfg.seq_len).to(dev, non_blocking=True)
+            batch = train_batcher.next_batch(cfg.micro_batch_size, cfg.seq_len)[:, : cfg.seq_len].to(
+                dev, non_blocking=True
+            )
             with torch.amp.autocast(device_type=dev.type, dtype=torch.bfloat16, enabled=use_bf16):
                 logits, ce_loss = train_model(
                     batch,

@@ -5,14 +5,14 @@ build-backend = "hatchling.build"
 [project]
 name = "pyrenoia"
 version = "0.1.0"
-description = "Pyrenoia (Greek pyren 'kernel' + dianoia 'reasoning') — a compact cognitive core fine-tuned from open-weights LLMs for symbolic DSL offloading, grounded local RAG, and verifiable reasoning."
+description = "Pyrenoia (Greek pyren 'kernel' + dianoia 'reasoning') — a minimal cognitive core trained from scratch via mixed-provenance synthetic data, adaptive curriculum, and teacher logit distillation."
 readme = "README.md"
 license = { file = "LICENSE" }
 requires-python = ">=3.13"
 authors = [
     { name = "domschl" },
 ]
-keywords = ["llm", "pytorch", "fine-tuning", "lora", "rlvr", "reasoning", "rag", "cognitive-core"]
+keywords = ["llm", "pytorch", "from-scratch", "synthetic-data", "curriculum-learning", "distillation", "reasoning", "rag", "cognitive-core"]
 classifiers = [
     "Development Status :: 4 - Beta",
     "Intended Audience :: Science/Research",
@@ -37,10 +37,7 @@ dependencies = [
 [project.urls]
 Homepage = "https://github.com/domschl/pyrenoia"
 Repository = "https://github.com/domschl/pyrenoia"
-Documentation = "https://github.com/domschl/pyrenoia/blob/main/docs/STUDY_GUIDE.md"
-
-[project.scripts]
-pyrenoia = "pyrenoia.app.main:main"
+Documentation = "https://github.com/domschl/pyrenoia/blob/main/plan/001_epoch3_synthetic_core_plan.md"
 
 [project.optional-dependencies]
 dev = [
@@ -55,13 +52,7 @@ retrieval = [
 ]
 hf = [
     "transformers>=5.20",
-    "peft>=0.14",
     "accelerate>=1.2",
-    "bitsandbytes>=0.45",
-]
-export = [
-    "gguf>=0.14",
-    "sentencepiece>=0.2",
 ]
 
 [tool.hatch.build.targets.wheel]

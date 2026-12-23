@@ -6,6 +6,14 @@
 hf_cache_dir: "${PYRENOIA_HF_CACHE}"
 
 # Working directory for packed binary shards, tokenizers, indexes, and runs
-# Env override: PYRENOIA_WORK_DIR (defaults to ./data and ./runs in repo root)
+# Env override: PYRENOIA_DATA_DIR / PYRENOIA_RUNS_DIR (defaults to ./data and ./runs)
 data_dir: "data"
 runs_dir: "runs"
+
+# Optional path to a preferred llama-server binary (falls back to `llama-server` on PATH)
+# Env override: PYRENOIA_LLAMA_SERVER_BIN
+llama_server_bin: "${PYRENOIA_LLAMA_SERVER_BIN}"
+
+# Optional directory containing local teacher GGUF checkpoints for synthetic data generation
+# Env override: PYRENOIA_GGUF_DIR
+gguf_dir: "${PYRENOIA_GGUF_DIR}"

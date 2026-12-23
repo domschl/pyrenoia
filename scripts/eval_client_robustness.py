@@ -21,9 +21,8 @@ from typing import Any
 
 import torch
 
-from pyrenoia.app.cli import append_session_turn
 from pyrenoia.config import load_local_paths
-from pyrenoia.harness import load_any_model, run_harness_rollout
+from pyrenoia.harness import append_session_turn, load_any_model, run_harness_rollout
 from pyrenoia.tools import EmbeddingGemma2Embedder, HybridMarkdownIndex, ToolExecutor
 from pyrenoia.tools.rollout import answer_matches
 

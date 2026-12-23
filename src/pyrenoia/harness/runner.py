@@ -218,3 +218,16 @@ def run_harness_rollout(
         cited_doc_ids=cited,
         thorough_retried=thorough_nudged,
     )
+
+
+def append_session_turn(
+    history: list[dict[str, str]],
+    question: str,
+    trace: RolloutTrace,
+) -> None:
+    """Append a completed turn to session history, keeping only user prompt + concise cited answer."""
+    answer = trace.final_answer.strip()
+    if not answer:
+        return
+    history.append({"role": "user", "content": question})
+    history.append({"role": "assistant", "content": answer})

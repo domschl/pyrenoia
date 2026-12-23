@@ -6,73 +6,52 @@
 
 > **`pyrenoia`** *(Greek **πυρήν** [pyren] "stone, pit, kernel" + **διάνοια** [dianoia] "discursive reasoning" — literally **"reasoning kernel"**)*
 >
-> A compact, verifiable **cognitive core** fine-tuned from open-weights LLMs (`Qwen/Qwen3-4B-Instruct-2507`) on a single consumer GPU (`1×` `12 GB` VRAM) for symbolic offloading, grounded local RAG, multi-turn research, and zero-hallucination abstention.
+> **Epoch 3:** Training a minimal **cognitive core** (`50M–150M` parameters) **from scratch** on a single consumer GPU (`1×` `12 GB` VRAM) using **mixed-provenance data** (programmatic + seeded `llama.cpp` synthetic + vetted human anchor), an **adaptive weakness-driven curriculum on a WSD plateau**, and **teacher logit distillation**.
 
-`pyrenoia` specializes a compact `4B` open-weights model around four pillars instead of trying to memorize facts in weights:
+Instead of trying to memorize encyclopedias in tiny weights, Epoch 3 targets pure cognitive operations over provided context — **reading comprehension, multi-hop synthesis, coreference, formal logic, symbolic offloading, `<|notes|>` compaction, and calibrated abstention** — built on four pillars:
 
 1. **Symbolic & Formal Offloading (`pyrenoia-DSL`):** Offload arithmetic, unit/rate equations, `let`-bindings, `|>` pipelines, SymPy algebra/calculus, and deterministic `prove(...)` deduction to a sandboxed interpreter ([`src/pyrenoia/tools/dsl.py`](src/pyrenoia/tools/dsl.py)).
-2. **Grounded Local RAG & Multi-Turn Client:** Hybrid `google/embeddinggemma-2` (`256d` MRL) + script-aware SQLite FTS5 BM25 retrieval over local Markdown libraries or `209k` Simple Wikipedia leads, stateful multi-turn refinement, `<|notes|>` context compaction, `--thorough` multi-avenue retry, layered `pyrenoia.toml` configuration, and external `llama-server` support — with **`0` hallucinated citations** across `680` locked tasks.
-3. **Single-GPU QLoRA SFT, GRPO & Exact `dequant-nf4` GGUF Export:** Reproducible end-to-end training (`7.48 GiB` peak VRAM on `1×` RTX 4070 Ti), optional on-policy dual-adapter KL-regularized GRPO ([`src/pyrenoia/hf/grpo.py`](src/pyrenoia/hf/grpo.py)), and exact `dequant_NF4(W_0) + B@A` export to `Q6_K` (`3.08 GiB` disk / `4.70 GiB` co-resident VRAM / `115 tok/s`).
-4. **Locked `680`-Task Audit Harness:** Reproducible end-to-end verification across Gate 2 (`220`), `pyrenoia-DSL` (`160`), OOD `SQuAD v2` + `GSM8K` (`150`), live `209k` Simple Wikipedia research (`40`), `<|notes|>` compaction (`6`), and Plan 002 client robustness (`24` multi-turn refinement + `60` paraphrase + `16` abstention traps).
+2. **Grounded Local RAG Harness:** Hybrid `google/embeddinggemma-2` (`256d` MRL) + script-aware SQLite FTS5 BM25 retrieval ([`src/pyrenoia/tools/retriever.py`](src/pyrenoia/tools/retriever.py)) and unified multi-turn rollout + `<|notes|>` compaction harness ([`src/pyrenoia/harness/`](src/pyrenoia/harness/)).
+3. **Mixed-Provenance Synthetic & Distillation Engine:** Tier A CPU procedural generators ([`src/pyrenoia/synthetic/`](src/pyrenoia/synthetic/)), Tier B/C seeded `llama-server` teacher synthesis (`src/pyrenoia/hf/llama_server.py`), vetted human anchor data, and online KL logit distillation.
+4. **Locked Audit Harness & Curriculum Firewall:** Strict separation between rotatable diagnostic probes (7 cognitive axes) and locked holdout evaluations (`eval_gate2.py`, `eval_dsl.py`, `eval_ood.py`, `eval_real_research.py`, `eval_client_robustness.py`).
 
-## Active Plans & Release Highlights
+## Active Plan
 
-- **[Plan 002 — Focused Fine-Tuning Core, Documentation & Research Client v2 (`plan/002_focus_and_client_plan.md`)](plan/002_focus_and_client_plan.md)** *(Current — `v1.1.0`)*:
-  - Streamlined repository to the clean minimal surface required to reproduce fine-tuning, evaluation, GGUF export, and the research client.
-  - Upgraded `pyrenoia chat` with `pyrenoia.toml` layered config, external `llama-server` auth/health/`cache_prompt`, stateful multi-turn history + history-aware `<|notes|>` compaction, document-diversity ranking, and `--thorough` mode.
-  - Calibrated `v1.1.0` (`Q6_K`, `4.70 GiB` co-resident VRAM, `114.7 tok/s`): **`100.0%`** tool syntax, **`0`** hallucinated citations across `680` tasks, **`100%`** Gate 2 (`220/220`), **`98.1%`** `pyrenoia-DSL`, **`64.0%`** OOD `GSM8K`, **`100%`** Chat & `<|notes|>` Compaction, and **`87.5%`** multi-turn follow-up accuracy (`anaphora: 40% → 100%`).
-- **[Plan 001 — Open-Weights Cognitive Core (`plan/001_finetune_plan.md`)](plan/001_finetune_plan.md)** *(Completed — `v1.0.0`)*:
-  - 11-model zero-shot / 7-model LoRA bake-off locking `Qwen/Qwen3-4B-Instruct-2507`, leak-free SFT calibration, diagnostic dual-adapter GRPO, and exact `dequant-nf4` GGUF export.
+- **[Plan 001 — Epoch 3: From-Scratch Minimal Cognitive Core (`plan/001_epoch3_synthetic_core_plan.md`)](plan/001_epoch3_synthetic_core_plan.md)** *(Active)*:
+  - Mixed-provenance 3-tier synthetic + distillation architecture.
+  - WSD-plateau adaptive curriculum (`60%` cumulative replay + `40%` weakness-targeted generation).
+  - **Stage 1 Go/No-Go Micro-Experiment** (`~50M` non-embedding params, `300M` tokens): Control vs. Mixed-Provenance Adaptive Synthetic vs. Online Logit Distillation.
 
-## Quickstart
+## Setup & Verification
 
 ```bash
-# 1. Provision environment (Python 3.13/3.14 + PyTorch + Rich TUI + EmbeddingGemma 2)
+# 1. Provision environment (Python 3.13/3.14 + PyTorch)
 uv sync --extra dev --extra retrieval
 
-# 2. Try the built-in 9-language demo library immediately
-#    (auto-discovers runs/release_v1_1_0/...q6_k.gguf, or pass --checkpoint <file.gguf | http://127.0.0.1:8080>)
-uv run pyrenoia chat --demo
-uv run pyrenoia chat --demo --ask "When was Voyager 1 launched?" --show-sources
+# 2. Configure local dataset cache & optional llama.cpp paths
+cp configs/sources.example.yaml configs/sources.local.yaml
+# Edit configs/sources.local.yaml or set env vars:
+#   PYRENOIA_HF_CACHE, PYRENOIA_LLAMA_SERVER_BIN, PYRENOIA_GGUF_DIR
 
-# 3. Index & research your own Markdown notes
-uv run pyrenoia index ./my_markdown_docs --use-embeddinggemma2
-uv run pyrenoia chat --index data/index/my_markdown_docs
-
-# 4. Optional: save defaults in ./pyrenoia.toml (or ~/.config/pyrenoia/config.toml)
-cp configs/client.example.toml pyrenoia.toml
-
-# 5. Verify repo hygiene, lint, and unit tests
+# 3. Verify repo hygiene, lint, and unit tests
 uv run python scripts/check_hygiene.py
 uv run ruff check src scripts tests
 uv run pytest
 ```
 
-### Reproducing Fine-Tuning & Export (`1×` `12 GB` GPU)
-
-```bash
-cp configs/sources.example.yaml configs/sources.local.yaml   # set hf_cache_dir or PYRENOIA_HF_CACHE
-uv run python scripts/sync_datasets.py                       # download open-licensed datasets
-uv run python scripts/build_wiki_kb.py --use-embeddinggemma2 # build 209k Simple Wiki hybrid KB
-uv run python scripts/prepare_sft.py                         # build 21,821-row leak-free SFT + locked evals
-uv run python scripts/train_sft.py --max-steps 1360          # 4-bit QLoRA SFT (~7.5 GiB peak VRAM)
-uv run --extra export python scripts/export_gguf.py \
-  --adapter runs/qwen3_4b_sft --out-dir runs/release_v1_1_0 \
-  --stem pyrenoia-qwen3-4b-v1.1.0                            # exact dequant-nf4 merge -> Q8_0 / Q6_K / Q4_K_M
-uv run python scripts/eval_release.py                        # 680-task locked audit + VRAM/tok/s report
-```
-
 ## Documentation
 
-- **[Fine-Tuning Study Guide](docs/STUDY_GUIDE.md):** End-to-end engineering walkthrough covering zero-vocab-surgery tool protocols, shortcut hygiene (`doc_id` leaks & `history_assistant` `-100` masking), `<|notes|>` compaction, QLoRA SFT + dual-adapter GRPO, and the exact `dequant-nf4` GGUF merge.
-- **[Research Client & Deployment Guide](docs/CLIENT_GUIDE.md):** Installing, indexing local Markdown libraries, complete `pyrenoia.toml` & environment-variable reference, multi-turn slash commands, external `llama-server` setup (`systemd --user`, Bearer auth, CPU tuning), and VRAM troubleshooting.
-- **[`pyrenoia-DSL` Language Reference](docs/DSL_REFERENCE.md):** Complete syntax, `let` bindings, `|>` pipelines, bounded recursion, SymPy symbolic bridge, `prove(...)` logic engine, and sandbox limits.
-- **[Datasets & Licenses](docs/DATASETS.md):** Open-licensed Hugging Face manifests, procedural generators, and verification rules.
-- **[Prior Research & References](docs/REFERENCES.md):** Bibliography linking papers directly to active `src/pyrenoia/` modules.
+- **[Epoch 3 Plan (`plan/001_epoch3_synthetic_core_plan.md`)](plan/001_epoch3_synthetic_core_plan.md):** Architecture, data/distillation stack, adaptive curriculum protocol, and Stage 1 Go/No-Go gates.
+- **[`pyrenoia-DSL` Language Reference](docs/DSL_REFERENCE.md):** Syntax, `let` bindings, `|>` pipelines, bounded recursion, SymPy symbolic bridge, `prove(...)` logic engine, and sandbox limits.
+- **[Datasets & Licenses](docs/DATASETS.md):** Open-licensed Hugging Face manifests and procedural generators.
+- **[Prior Research & References](docs/REFERENCES.md):** Bibliography linking papers to `src/pyrenoia/` modules.
 
-## Historical Archive (`v1.0.0`)
+## Historical Releases & Archives
 
-Earlier Epoch 1 phases of `pyrenoia` (originally developed as `coregrad`) explored training compact `33M–201M` `Outer-GRU` and UTF-8 byte-level `H-Net` models **100% from scratch** on a single `12 GB` GPU before pivoting to open-weights fine-tuning. The complete historical codebase, experiments monograph, and from-scratch plans are permanently archived in GitHub release **[`v1.0.0`](https://github.com/domschl/pyrenoia/releases/tag/v1.0.0)**.
+Previous phases are preserved intact as tagged GitHub releases:
+
+- **[`v1.1.0`](https://github.com/domschl/pyrenoia/releases/tag/v1.1.0) — Epoch 2 (Fine-Tuned `Qwen3-4B` Cognitive Core & Research Client v2):** QLoRA SFT, dual-adapter KL-regularized GRPO, exact `dequant-nf4` GGUF export (`Q6_K`, `4.70 GiB` co-resident VRAM, `115 tok/s`, `0` hallucinated citations across `680` locked tasks), interactive `pyrenoia chat` TUI client, `docs/STUDY_GUIDE.md`, and `docs/CLIENT_GUIDE.md`.
+- **[`v1.0.0`](https://github.com/domschl/pyrenoia/releases/tag/v1.0.0) — Epoch 1 (Initial From-Scratch Research, `33M–201M`):** Static human-curated dataset pretraining (`Outer-GRU`, UTF-8 byte-level `H-Net`, `13.5B` tokens) and the full `docs/EXPERIMENTS.md` monograph.
 
 ## Authors & AI Collaboration
 
@@ -81,4 +60,4 @@ Earlier Epoch 1 phases of `pyrenoia` (originally developed as `coregrad`) explor
 
 ## License
 
-`pyrenoia` source code, configs, documentation, and trained open-data artifacts are released under the **[MIT License](LICENSE)**. Upstream public datasets and base model weights retain their respective open licenses.
+`pyrenoia` source code, configs, and documentation are released under the **[MIT License](LICENSE)**. Upstream public datasets and base model weights retain their respective open licenses.

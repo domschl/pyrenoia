@@ -1,0 +1,108 @@
+# `pyrenoia` Epoch 3 Plan: Minimal Cognitive Core From Scratch via Mixed-Provenance Synthetic Data, Adaptive Curriculum & Distillation
+
+> *Follows the archived Epoch 1 static from-scratch research ([`v1.0.0`](https://github.com/domschl/pyrenoia/releases/tag/v1.0.0)) and Epoch 2 fine-tuned `Qwen3-4B` cognitive core + research client ([`v1.1.0`](https://github.com/domschl/pyrenoia/releases/tag/v1.1.0)).*
+
+---
+
+## 0. Epoch 3 Thesis & Scope
+
+**Core Hypothesis:** On limited hardware (`1×` RTX 4070 Ti, `12 GB` VRAM), **data quality, adaptive weakness-targeted curriculum, and teacher logit distillation matter `10×–100×` more than model architecture** for building a minimal cognitive core from scratch.
+
+Empirical motivation from our earlier epochs:
+- In **Epoch 1** (`v1.0.0`), improving only the SFT data quality on a frozen `65M` model jumped Live Wiki multi-hop+`calc` from **`0.0% → 75.0%`**, whereas scaling architecture to `201M` (`Outer-GRU` + `MTP(2)` + latent alignment, `13.5B` tokens) left 1-hop extraction flat at `58.3%` and OOD `GSM8K` at `18%`.
+- In **Epoch 2** (`v1.1.0`), fixing two pure data-hygiene bugs (`doc_id` prefix leaks and `history_assistant` loss masking) delivered dramatically larger gains than optimizer or RL tweaks.
+
+**Explicit Scope of the "Minimal Cognitive Core":**
+We explicitly **give up memorizing broad world knowledge in student weights**. Success is defined purely as reliable **cognitive operations over provided context**:
+1. **Syntax & Simple Semantics** (clean grammar, paraphrasing, everyday causality)
+2. **1-Hop Grounded Extraction** (exact spans, numbers, and dates from unseen passages)
+3. **Multi-Hop Synthesis** (combining 2–3 facts across distinct passages)
+4. **Coreference & Context Tracking** (anaphora, entity state updates, `<|notes|>` compaction)
+5. **Logical & Relational Deduction** (syllogisms, negation, transitivity, `prove(...)`)
+6. **Symbolic Offloading** (`calc` / `pyrenoia-DSL` `let`-bindings, `|>` pipelines, unit math)
+7. **Epistemic Discipline** (contradiction detection, unanswerable abstention, tool vs. no-tool routing)
+
+---
+
+## 1. Mixed-Provenance 3-Tier Data & Distillation Stack
+
+To break the single-GPU generation bottleneck and prevent synthetic mode collapse, Epoch 3 combines **four complementary data provenances** plus **online logit distillation**. Local tooling (`llama_server_bin`, `gguf_dir`, `hf_cache_dir`) is configured cleanly via `configs/sources.local.yaml` or environment variables (`PYRENOIA_LLAMA_SERVER_BIN`, `PYRENOIA_GGUF_DIR`, `PYRENOIA_HF_CACHE`).
+
+| Tier / Source | Engine & Teacher | Throughput / Cost | Role in Cognitive Core |
+| :--- | :--- | :--- | :--- |
+| **Tier A — Procedural** | CPU generators (`src/pyrenoia/synthetic/`) | `100k+ tok/s` (zero GPU) | 100% exact ground truth for `pyrenoia-DSL`, `prove(...)` logic, arithmetic/algebra, synthetic entity-relation KGs, multi-hop QA, contradiction & coreference chains |
+| **Tier B — Seeded Bulk Synthetic** | `llama-server` (`-np 8..16`) with fast `1.7B–4B` general teacher + `pyrenoia-qwen3-4b-v1.1.0` specialist | `~800–1,500 tok/s` agg. (`~70–130M tok/day`) | Graded-reader prose, causal explanations, grounded passage-QA, tool-use & `<|notes|>` compaction trajectories — **seeded** with diverse entities/topics/personas to avoid mode collapse |
+| **Tier C — High-Quality Remediation** | `llama-server` with strong `12B` QAT teacher (from `gguf_dir`) + deterministic verifier filtering | Targeted on-demand | Hard reasoning, multi-hop synthesis, and weakness-remediation batches filtered through `dsl.py`, citation verification, and `EmbeddingGemma 2` deduplication |
+| **Vetted Human Anchor** | High-signal open splits (`SQuAD v2` train, `GSM8K` train, `SimpleWiki` leads) | Pre-cached (`hf_cache_dir`) | Small anchor slice (~`15–20%`) preserving real human phrasing, edge-case complexity, and OOD generalization |
+
+### Logit Distillation Strategy
+
+Hard-label synthetic tokens discard the teacher's probability distribution ("dark knowledge"). Epoch 3 tests **online KL logit distillation** directly inside PyTorch:
+- Load a compact HF teacher (`Qwen/Qwen3-0.6B` or `Qwen/Qwen3-1.7B` in `BF16`, `~1.2–3.4 GB` VRAM) co-resident on the `12 GB` GPU alongside the `~50M` student.
+- Use **factorized embeddings** (`d_emb = 128 -> d_model`, tied LM head) in the student so it can **share the teacher's exact tokenizer** without blowing up student parameter count.
+- Combine standard next-token cross-entropy with temperature-scaled KL divergence (or top-$k$ sparse KL, $k=32$) over valid tokens:
+  $$\mathcal{L} = (1 - \alpha)\,\mathcal{L}_{\text{CE}} + \alpha\,T^2\,\mathrm{KL}\!\left(\sigma(z_T/T)\,\|\,\sigma(z_S/T)\right)$$
+- Compare directly against a standalone compact `12k` BPE tokenizer student (no logit distillation) in Stage 1.
+
+---
+
+## 2. Adaptive Curriculum Protocol (WSD Plateau + Replay + Eval Firewall)
+
+Three invariants prevent the classic failure modes of iterative synthetic training:
+
+1. **WSD Stable Plateau (No Premature Decay):**
+   - Use **Warmup–Stable–Decay (WSD)**. Warm up briefly, then hold a **constant peak LR across all adaptive curriculum rounds**. Only run the cosine/linear cooldown decay at the end of a run (or when branching a milestone checkpoint for evaluation).
+2. **Cumulative Replay (`60% / 40%` Rule):**
+   - Every adaptive round mixes **`60%` cumulative replay** from earlier verified data + **`40%` newly sampled/generated weakness-targeted data** (weighted inversely to the student's current accuracy per diagnostic axis). This prevents catastrophic forgetting while keeping gradients concentrated on the learning frontier.
+3. **Strict Evaluation Firewall:**
+   - **Rotatable Diagnostic Probes:** Lightweight procedural/held-in-pool skill tests spanning the 7 cognitive axes above — used solely to compute the next round's sampling/generation weights.
+   - **Locked Unseen Holdout Suites:** `scripts/eval_gate2.py`, `scripts/eval_dsl.py`, `scripts/eval_ood.py`, `scripts/eval_real_research.py`, and `scripts/eval_client_robustness.py` — **never** fed back into generation prompts or weighting decisions; executed only at milestone checkpoints.
+
+---
+
+## 3. Stage 1: Go/No-Go Micro-Experiments (`~50M` params, `300M` tokens)
+
+Before scaling to `100M–150M` parameters or multi-day generation runs, run a controlled **3-arm apples-to-apples A/B/C** (`~2–3 days` total on `1×` RTX 4070 Ti):
+
+### Fixed Student Architecture (Control the Architecture Variable)
+- Clean, `torch.compile`-friendly dense Transformer: **GQA + RoPE + SwiGLU + QK-Norm**, RMSNorm pre-norm, tied embeddings.
+- **`~50M` non-embedding parameters**, `ctx_len = 2048`, `BF16` mixed precision, WSD schedule.
+- **No architecture tinkering during Stage 1.**
+
+### Experimental Arms (`300M` tokens each)
+
+| Arm | Provenance & Curriculum | Tokenizer & Objective | Purpose |
+| :--- | :--- | :--- | :--- |
+| **Arm A (Control)** | Static `300M`-token slice of Epoch 1 human-curated shards (`data/shards/`) | Compact `12k` BPE, pure CE | Baseline performance per token |
+| **Arm B (Mixed-Provenance + Adaptive)** | `300M` tokens: Tier A procedural + Tier B seeded `llama-server` + Tier C targeted + vetted human anchor, **3 adaptive WSD plateau rounds** (`60%` replay / `40%` weakness-targeted) | Compact `12k` BPE, pure CE | Isolates gain from data quality + adaptive curriculum |
+| **Arm C (Arm B + Logit Distillation)** | Exact same curriculum & token budget as Arm B | Shared Qwen tokenizer (factorized `d_emb=128`), `CE + online KL` from `Qwen/Qwen3-0.6B` / `1.7B` | Isolates gain from teacher dark knowledge |
+
+### Stage 1 Go/No-Go Decision Gates
+
+Evaluate all three arms after WSD cooldown on the **locked unseen suites**:
+
+| Metric (Locked Unseen Holdouts) | Pass Bar vs. Arm A (Control) | Target Absolute Floor (`50M` @ `300M` tok) |
+| :--- | :---: | :---: |
+| **`pyrenoia-DSL` (`eval_dsl.py`, `160` tasks)** | **`+20pp` or higher** | **`≥ 80%`** |
+| **Gate 2 Grounded Suite (`eval_gate2.py`, `220` tasks)** | **`+15pp` Ret/Cite/Abst** | **`≥ 90%` syntax, `≥ 70%` ret/abst** |
+| **OOD `SQuAD v2` (`eval_ood.py`, ans EM / unans abstain)** | **Strictly beats Arm A** | **`≥ 35%` EM / `≥ 40%` abstain** |
+| **OOD `GSM8K` (`eval_ood.py`, `50` tasks)** | **Strictly beats Arm A** | **`≥ 10%` EM (with `calc` syntax `≥ 85%`)** |
+| **Diagnostic 7-Axis Mean (fresh unseen seeds)** | **`+15pp` mean gain** | Broad balance (no axis collapsed `< 25%`) |
+
+**Decision Rules:**
+- **GO (Scale to Stage 2):** Best of Arm B/C beats Arm A decisively on both in-distribution cognitive axes **and** OOD `SQuAD v2` / `GSM8K`.
+- **ITERATE DATA (Before Scaling):** Arm B/C crushes `pyrenoia-DSL` & synthetic diagnostics but trails Arm A on OOD `SQuAD v2` / `GSM8K` → increase human anchor share and seed entropy before scaling.
+- **NO-GO (Pivot):** Neither Arm B nor Arm C clears Arm A meaningfully at equal token budget → revisit distillation alpha/temperature, teacher gap, or minimum viable parameter floor.
+
+---
+
+## 4. Roadmap (Contingent on Stage 1 Go)
+
+| Stage | Deliverable | Status |
+| :--- | :--- | :---: |
+| **Stage 0** | **Repo Pivot & Tooling Hygiene:** Archive `v1.1.0`, prune Phase 2 legacy code, wire `llama_server_bin` / `gguf_dir` via `configs/sources.local.yaml`, establish Epoch 3 plan & green test suite. | **IN PROGRESS** |
+| **Stage 1.1** | **Student Trainer & Distillation Harness:** Implement compact dense GQA student, factorized embedding option, WSD plateau checkpointing, and optional online KL logit distillation loop. | `TODO` |
+| **Stage 1.2** | **Adaptive Curriculum & Tier A/B/C Data Engine:** Build 7-axis diagnostic probe runner, weakness-weighted mixer (`60/40` replay), seeded `llama-server` batch generator, and deterministic verifier/dedup filter. | `TODO` |
+| **Stage 1.3** | **Execute Go/No-Go Arms A, B, C (`50M` @ `300M` tok):** Run all three arms, evaluate on locked holdouts, and record decision gate results. | `TODO` |
+| **Stage 2** | **Scale Cognitive Core (`100M–150M`, `1B–2B` tok):** Escalate teacher quality (`1.7B → 4B → 12B`) dynamically on plateau rounds, add `<|notes|>` compaction and multi-turn coreference rounds. | `GATED ON 1.3` |
+| **Stage 3** | **Live-Harness Integration & Release:** Validate full end-to-end cognitive core inside `src/pyrenoia/harness/` with `EmbeddingGemma 2` hybrid RAG and publish Epoch 3 findings. | `GATED ON 2` |

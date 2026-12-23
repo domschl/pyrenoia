@@ -13,7 +13,6 @@ import pytest
 import torch
 from torch import nn
 
-from pyrenoia.app.cli import _describe_index, _open_hybrid_index
 from pyrenoia.harness import (
     LocalRetrieverSource,
     SourceRegistry,
@@ -21,18 +20,14 @@ from pyrenoia.harness import (
     verify_compaction_citations,
 )
 from pyrenoia.hf import (
-    GRPOTask,
     HFGenerationResult,
     HFModelAdapter,
     LlamaServerAdapter,
     apply_text_lora,
-    encode_chat_sft_example,
     is_gguf_or_server_target,
-    score_grpo_task,
-    turns_to_chat_messages,
+    resolve_llama_server_bin,
 )
 from pyrenoia.tools import Document, InMemoryBM25Retriever, ToolExecutor
-from pyrenoia.tools.rollout import RolloutTrace
 
 
 @dataclass
@@ -201,86 +196,6 @@ def test_harness_rollout_tools_citations_and_compaction() -> None:
     assert halluc == []
 
 
-def test_chat_sft_encoding_masks_non_assistant_turns() -> None:
-    tok = _FakeTokenizer()
-    # Make encode return 1 token per whitespace-separated word for exact offset checks
-    adapter = HFModelAdapter(_ToyMultimodalTextModel(), tok, model_name="toy", device=torch.device("cpu"))
-    turns = [
-        {"role": "system", "content": "sys prompt"},
-        {"role": "user", "content": "question here"},
-        {"role": "think", "content": "need calc"},
-        {"role": "call", "content": "calc(expr='1+1')"},
-        {"role": "result", "content": "2"},
-        {"role": "assistant", "content": "answer is 2"},
-    ]
-    msgs = turns_to_chat_messages(turns)
-    assert [m["role"] for m in msgs] == ["system", "user", "assistant", "user", "assistant"]
-    assert "<|think|>need calc<|/think|><|call|>calc(expr='1+1')<|/call|>" == msgs[2]["content"]
-    assert msgs[3]["content"] == "<|result|>2<|/result|>"
-
-    ids, labels = encode_chat_sft_example(adapter, turns, max_seq_len=512)
-    assert len(ids) == len(labels)
-    assert labels[0] == -100
-    assert any(lbl != -100 for lbl in labels)
-
-
-def test_grpo_reward_scoring() -> None:
-    chat_task = GRPOTask(
-        task_id="c1",
-        category="direct_chat",
-        question="What is a stack?",
-        expected_answer="stack",
-        requires_tool=False,
-    )
-    clean_trace = RolloutTrace(
-        question="What is a stack?",
-        full_ids=[],
-        assistant_mask=[],
-        rendered_text="",
-        final_answer="A stack is a LIFO data structure.",
-        tool_calls_raw=[],
-        tool_calls_valid=0,
-        tool_calls_total=0,
-        retrieved_doc_ids=set(),
-        cited_doc_ids=[],
-    )
-    spurious_trace = RolloutTrace(
-        question="What is a stack?",
-        full_ids=[],
-        assistant_mask=[],
-        rendered_text="",
-        final_answer="A stack is a LIFO data structure.",
-        tool_calls_raw=["search(query='stack')"],
-        tool_calls_valid=1,
-        tool_calls_total=1,
-        retrieved_doc_ids={"d1"},
-        cited_doc_ids=[],
-    )
-    assert score_grpo_task(clean_trace, chat_task) == 1.0
-    assert score_grpo_task(spurious_trace, chat_task) == -1.0
-
-    abs_task = GRPOTask(
-        task_id="a1",
-        category="abstain",
-        question="Who won?",
-        expected_answer="",
-        should_abstain=True,
-    )
-    abs_trace = RolloutTrace(
-        question="Who won?",
-        full_ids=[],
-        assistant_mask=[],
-        rendered_text="",
-        final_answer="I could not find this information in the provided documents.",
-        tool_calls_raw=["search(query='winner')"],
-        tool_calls_valid=1,
-        tool_calls_total=1,
-        retrieved_doc_ids={"d1"},
-        cited_doc_ids=[],
-    )
-    assert score_grpo_task(abs_trace, abs_task) > 1.0
-
-
 def test_llama_server_adapter_http_rollout_and_stop_reattach() -> None:
     assert is_gguf_or_server_target("http://127.0.0.1:8080")
     assert not is_gguf_or_server_target("Qwen/Qwen3-4B-Instruct-2507")
@@ -351,32 +266,9 @@ def test_llama_server_adapter_http_rollout_and_stop_reattach() -> None:
         server.server_close()
 
 
-def test_open_hybrid_index_no_stray_db_and_describe(tmp_path: Path) -> None:
-    raw_notes = tmp_path / "raw_notes"
-    raw_notes.mkdir()
-    (raw_notes / "note.md").write_text("# Hello\nWorld", encoding="utf-8")
-
-    with pytest.raises(FileNotFoundError, match="missing index.sqlite"):
-        _open_hybrid_index(raw_notes)
-    # Must NOT create a stray index.sqlite inside raw_notes
-    assert not (raw_notes / "index.sqlite").exists()
-
-    # Build a real index and verify startup description includes DB path and counts
-    from pyrenoia.tools import HybridMarkdownIndex
-
-    built_dir = tmp_path / "built_idx"
-    idx = HybridMarkdownIndex(built_dir, embedder=None)
-    idx.index_markdown_directory(raw_notes)
-    idx.close()
-
-    opened = _open_hybrid_index(built_dir, use_embeddinggemma2=False)
-    assert opened is not None
-    try:
-        desc, n_docs, n_chunks = _describe_index(opened)
-        assert n_docs == 1
-        assert n_chunks == 1
-        assert str(built_dir / "index.sqlite") in desc
-        assert "1 docs" in desc
-        assert "Script-BM25" in desc
-    finally:
-        opened.close()
+def test_resolve_llama_server_bin(tmp_path: Path) -> None:
+    fake_bin = tmp_path / "llama-server"
+    fake_bin.write_text("#!/bin/sh\n", encoding="utf-8")
+    assert resolve_llama_server_bin(fake_bin) == str(fake_bin)
+    with pytest.raises(FileNotFoundError, match="not found"):
+        resolve_llama_server_bin(tmp_path / "missing-llama-server")

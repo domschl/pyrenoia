@@ -14,8 +14,37 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
+from pyrenoia.config import load_local_paths
 from pyrenoia.hf.adapter import HFGenerationResult
 from pyrenoia.tools.protocol import CALL_END, CALL_START
+
+
+def resolve_llama_server_bin(server_bin: str | Path | None = None) -> str:
+    """Resolve llama-server executable: explicit arg > config/env > PATH."""
+    if server_bin is not None:
+        candidate = Path(server_bin).expanduser()
+        if candidate.is_file():
+            return str(candidate)
+        found = shutil.which(str(server_bin))
+        if found:
+            return found
+        raise FileNotFoundError(f"Configured llama-server executable not found: {server_bin}")
+
+    cfg_bin = load_local_paths().llama_server_bin
+    if cfg_bin is not None:
+        if cfg_bin.is_file():
+            return str(cfg_bin)
+        raise FileNotFoundError(
+            f"llama_server_bin from env/configs/sources.local.yaml not found: {cfg_bin}"
+        )
+
+    found = shutil.which("llama-server")
+    if found:
+        return found
+    raise FileNotFoundError(
+        "llama-server not found. Set PYRENOIA_LLAMA_SERVER_BIN, configure llama_server_bin in "
+        "configs/sources.local.yaml, or add llama-server to PATH."
+    )
 
 
 def is_gguf_or_server_target(target: str | Path) -> bool:
@@ -64,6 +93,7 @@ class LlamaServerAdapter:
         threads: int | None = None,
         api_key: str | None = None,
         cache_prompt: bool = True,
+        server_bin: str | Path | None = None,
         startup_timeout_s: float = 90.0,
         request_timeout_s: float = 120.0,
         extra_server_args: tuple[str, ...] = (),
@@ -73,6 +103,7 @@ class LlamaServerAdapter:
         self.threads = int(threads) if threads is not None else None
         self.api_key = api_key.strip() if api_key else None
         self.cache_prompt = bool(cache_prompt)
+        self.server_bin = server_bin
         self.request_timeout_s = float(request_timeout_s)
         self.tokenizer: Any = None
         self._proc: subprocess.Popen[bytes] | None = None
@@ -93,6 +124,7 @@ class LlamaServerAdapter:
             self.base_url = self._start_managed_server(
                 gguf_path,
                 n_gpu_layers=n_gpu_layers,
+                server_bin=self.server_bin,
                 startup_timeout_s=startup_timeout_s,
                 extra_server_args=extra_server_args,
             )
@@ -164,17 +196,14 @@ class LlamaServerAdapter:
         gguf_path: Path,
         *,
         n_gpu_layers: int,
+        server_bin: str | Path | None = None,
         startup_timeout_s: float,
         extra_server_args: tuple[str, ...],
     ) -> str:
-        server_bin = shutil.which("llama-server")
-        if not server_bin:
-            raise FileNotFoundError(
-                "llama-server not found on PATH. Install llama.cpp or pass an external http://... server URL."
-            )
+        resolved_bin = resolve_llama_server_bin(server_bin)
         port = _pick_free_port()
         cmd = [
-            server_bin,
+            resolved_bin,
             "-m",
             str(gguf_path),
             "--host",

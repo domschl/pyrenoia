@@ -37,6 +37,42 @@ _THOROUGH_RETRY_NUDGE = (
 )
 
 
+def _load_student_pt(
+    ckpt_path: Path,
+    device: torch.device,
+    *,
+    tokenizer_override: str | None = None,
+) -> tuple[Any, Any, dict[str, Any]]:
+    from tokenizers import Tokenizer
+
+    from pyrenoia.model import StudentConfig, StudentModelAdapter, StudentTransformer
+
+    ckpt = torch.load(ckpt_path, map_location=device, weights_only=False)
+    model_cfg = StudentConfig.from_dict(ckpt["model_config"])
+    model = StudentTransformer(model_cfg).to(device)
+    model.load_state_dict(ckpt["model_state"])
+    model.eval()
+
+    tok_ref = tokenizer_override or str(ckpt.get("tokenizer", "data/tokenizer/tokenizer.json"))
+    tok_path = Path(tok_ref)
+    if tok_path.is_file() and tok_path.suffix == ".json":
+        tokenizer: Any = Tokenizer.from_file(str(tok_path))
+    else:
+        from transformers import AutoTokenizer
+
+        tokenizer = AutoTokenizer.from_pretrained(tok_ref, trust_remote_code=False)
+
+    adapter = StudentModelAdapter(model, tokenizer, model_name=ckpt_path.name, device=device)
+    meta = {
+        "backend": "student_pt",
+        "model_name": ckpt_path.name,
+        "params": model.num_parameters(non_embedding=False),
+        "non_emb_params": model.num_parameters(non_embedding=True),
+        "tokenizer": tok_ref,
+    }
+    return adapter, tokenizer, meta
+
+
 def load_any_model(
     model_or_checkpoint: str | Path,
     *,
@@ -49,9 +85,13 @@ def load_any_model(
     api_key: str | None = None,
     cache_prompt: bool = True,
     request_timeout_s: float = 120.0,
-) -> tuple[HFModelAdapter | LlamaServerAdapter, Any, dict[str, Any]]:
-    """Load a local GGUF / llama-server target or Hugging Face / PEFT model."""
+) -> tuple[HFModelAdapter | LlamaServerAdapter | Any, Any, dict[str, Any]]:
+    """Load a local .pt student, GGUF / llama-server target, or Hugging Face / PEFT model."""
     dev = device or torch.device("cuda" if torch.cuda.is_available() else "cpu")
+
+    ckpt_path = Path(model_or_checkpoint)
+    if ckpt_path.is_file() and ckpt_path.suffix == ".pt":
+        return _load_student_pt(ckpt_path, dev)
 
     if is_gguf_or_server_target(model_or_checkpoint):
         ngl = (99 if dev.type == "cuda" else 0) if n_gpu_layers is None else int(n_gpu_layers)

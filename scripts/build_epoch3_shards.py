@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Build 7-axis packed Epoch 3 training shards (Tier A procedural + optional Tier B/C llama-server)."""
+"""Build 7-axis packed Epoch 3 training shards (Tier A + vetted human anchor + optional llama-server)."""
 
 from __future__ import annotations
 
 import argparse
 import json
+import random
 from pathlib import Path
 from typing import Any
 
@@ -14,23 +15,32 @@ from pyrenoia.curriculum import (
     COGNITIVE_AXES,
     SeededLlamaGenerator,
     TextDeduplicator,
+    format_turns_as_text,
     generate_tier_a_axis_texts,
     pack_texts_to_shards,
 )
+from pyrenoia.synthetic import (
+    iter_drop_trajectories,
+    iter_gsm8k_trajectories,
+    iter_hotpotqa_trajectories,
+    iter_smoltalk_trajectories,
+    iter_squad_v2_trajectories,
+    iter_svamp_trajectories,
+    load_cached_public_tool_files,
+)
 
 _DEFAULT_TOPICS = (
-    "evaporation",
-    "friction",
-    "solar panels",
-    "bridge trusses",
-    "plant roots",
-    "tidal cycles",
-    "battery storage",
-    "sound waves",
-    "thermal insulation",
-    "barometric pressure",
+    "evaporation", "friction", "solar panels", "bridge trusses", "plant roots",
+    "tidal cycles", "battery storage", "sound waves", "thermal insulation", "barometric pressure",
+    "photosynthesis", "electric motors", "compass navigation", "water filtration", "lens refraction",
+    "gear ratios", "soil erosion", "pendulum motion", "seed dispersal", "river deltas",
+    "radio signals", "wind turbines", "cloud formation", "heat conduction", "buoyant force",
+    "circuit resistance", "echoes", "lunar phases", "crop rotation", "glacier movement",
 )
-_DEFAULT_ENTITIES = ("Elena", "Marcus", "Nadia", "Tomas", "Linnea", "Devon", "Sora", "Caleb")
+_DEFAULT_ENTITIES = (
+    "Elena", "Marcus", "Nadia", "Tomas", "Linnea", "Devon", "Sora", "Caleb",
+    "Maren", "Oskar", "Tessa", "Dorian", "Miriam", "Felix", "Clara", "Victor",
+)
 
 
 def _load_tokenizer(path_or_id: str) -> Any:
@@ -42,21 +52,86 @@ def _load_tokenizer(path_or_id: str) -> Any:
     return AutoTokenizer.from_pretrained(path_or_id, trust_remote_code=False)
 
 
+def _collect_human_anchor(limit_per_axis: int, seed: int) -> dict[str, list[str]]:
+    """Collect vetted human-curated anchor trajectories mapped onto the 7 cognitive axes."""
+    buckets: dict[str, list[str]] = {axis: [] for axis in COGNITIVE_AXES}
+    files = load_cached_public_tool_files()
+    if not files:
+        print("Warning: no cached public datasets found; skipping vetted human anchor.")
+        return buckets
+
+    # SQuAD v2 -> extract_1hop (answerable) + epistemic (unanswerable)
+    sq_files = files.get("rag-squad-v2") or []
+    if sq_files:
+        for turns in iter_squad_v2_trajectories(sq_files, limit=limit_per_axis * 3, seed=seed):
+            text = format_turns_as_text(turns)
+            is_abstain = any(
+                m in text.lower()
+                for m in ("cannot find", "could not find", "not mentioned", "does not state", "not provided")
+            )
+            target = "epistemic" if is_abstain else "extract_1hop"
+            if len(buckets[target]) < limit_per_axis:
+                buckets[target].append(text)
+            if len(buckets["extract_1hop"]) >= limit_per_axis and len(buckets["epistemic"]) >= limit_per_axis:
+                break
+
+    # HotpotQA / DROP -> multihop (optional if cached)
+    hp_files = files.get("rag-hotpotqa") or []
+    if hp_files:
+        for turns in iter_hotpotqa_trajectories(hp_files, limit=limit_per_axis, seed=seed):
+            buckets["multihop"].append(format_turns_as_text(turns))
+    drop_files = files.get("rag-drop") or []
+    if drop_files and len(buckets["multihop"]) < limit_per_axis:
+        rem = limit_per_axis - len(buckets["multihop"])
+        for turns in iter_drop_trajectories(drop_files, limit=rem, seed=seed):
+            buckets["multihop"].append(format_turns_as_text(turns))
+
+    # GSM8K + SVAMP -> symbolic_dsl
+    gsm_files = files.get("math-gsm8k") or []
+    if gsm_files:
+        half = limit_per_axis // 2
+        for turns in iter_gsm8k_trajectories(gsm_files, limit=half):
+            buckets["symbolic_dsl"].append(format_turns_as_text(turns))
+    svamp_files = files.get("math-svamp") or []
+    if svamp_files and len(buckets["symbolic_dsl"]) < limit_per_axis:
+        rem = limit_per_axis - len(buckets["symbolic_dsl"])
+        for turns in iter_svamp_trajectories(svamp_files, limit=rem, seed=seed):
+            buckets["symbolic_dsl"].append(format_turns_as_text(turns))
+
+    # smoltalk -> syntax_semantics
+    st_files = files.get("sft-smoltalk") or []
+    if st_files:
+        for turns in iter_smoltalk_trajectories(st_files, limit=limit_per_axis):
+            buckets["syntax_semantics"].append(format_turns_as_text(turns))
+
+    return buckets
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out-root", type=Path, required=True)
     parser.add_argument("--tokenizer", type=str, default="data/tokenizer/tokenizer.json")
     parser.add_argument("--vocab-size", type=int, default=16384)
-    parser.add_argument("--samples-per-axis", type=int, default=200)
+    parser.add_argument("--samples-per-axis", type=int, default=2000)
+    parser.add_argument("--human-samples-per-axis", type=int, default=1500)
+    parser.add_argument("--no-human-anchor", action="store_true")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--val-fraction", type=float, default=0.05)
     parser.add_argument("--llama-target", type=str, default=None, help="Optional GGUF path or http:// URL.")
     parser.add_argument("--llama-samples-per-axis", type=int, default=0)
-    parser.add_argument("--concurrency", type=int, default=4)
+    parser.add_argument("--concurrency", type=int, default=8)
     args = parser.parse_args()
 
     tokenizer = _load_tokenizer(args.tokenizer)
     dedup = TextDeduplicator()
+    rng = random.Random(args.seed)
+
+    human_buckets: dict[str, list[str]] = (
+        {axis: [] for axis in COGNITIVE_AXES}
+        if args.no_human_anchor or args.human_samples_per_axis <= 0
+        else _collect_human_anchor(args.human_samples_per_axis, args.seed)
+    )
+
     llama_gen: SeededLlamaGenerator | None = None
     if args.llama_target and args.llama_samples_per_axis > 0:
         llama_gen = SeededLlamaGenerator(
@@ -68,23 +143,30 @@ def main() -> int:
     manifest: dict[str, Any] = {
         "vocab_size": args.vocab_size,
         "tokenizer": args.tokenizer,
+        "samples_per_axis": args.samples_per_axis,
+        "human_samples_per_axis": 0 if args.no_human_anchor else args.human_samples_per_axis,
+        "llama_samples_per_axis": args.llama_samples_per_axis,
         "axes": {},
     }
 
     try:
         for i, axis in enumerate(COGNITIVE_AXES):
-            texts = generate_tier_a_axis_texts(axis, args.samples_per_axis, seed=args.seed + i * 100)
-            texts = dedup.filter_unique(texts)
+            tier_a = generate_tier_a_axis_texts(axis, args.samples_per_axis, seed=args.seed + i * 100)
+            human = human_buckets.get(axis, [])
+            texts = dedup.filter_unique(tier_a + human)
 
+            n_llama = 0
             if llama_gen is not None and args.llama_samples_per_axis > 0:
                 seeds = [
                     {
-                        "topic": _DEFAULT_TOPICS[(i + j) % len(_DEFAULT_TOPICS)],
-                        "entity": _DEFAULT_ENTITIES[(i + j) % len(_DEFAULT_ENTITIES)],
+                        "topic": rng.choice(_DEFAULT_TOPICS),
+                        "entity": rng.choice(_DEFAULT_ENTITIES),
                     }
-                    for j in range(args.llama_samples_per_axis)
+                    for _ in range(args.llama_samples_per_axis)
                 ]
-                texts.extend(llama_gen.generate_batch(axis, seeds))
+                llama_texts = llama_gen.generate_batch(axis, seeds)
+                n_llama = len(llama_texts)
+                texts.extend(llama_texts)
 
             meta = pack_texts_to_shards(
                 texts,
@@ -94,10 +176,11 @@ def main() -> int:
                 val_fraction=args.val_fraction,
                 seed=args.seed + i,
             )
+            meta["sources"] = {"tier_a": len(tier_a), "human_anchor": len(human), "llama_synth": n_llama}
             manifest["axes"][axis] = meta
             print(
                 f"[{axis}] train={meta['tokens_train']:,} tok ({meta['docs_train']} docs) | "
-                f"val={meta['tokens_val']:,} tok ({meta['docs_val']} docs)"
+                f"val={meta['tokens_val']:,} tok | src(A={len(tier_a)}, H={len(human)}, L={n_llama})"
             )
     finally:
         if llama_gen is not None:

@@ -28,6 +28,7 @@ def _config_from_yaml(path: Path) -> TrainConfig:
         shard_root=str(train_raw.get("shard_root", "data/shards")),
         domain_weights={k: float(v) for k, v in (raw.get("domain_weights") or {"edu-en": 1.0}).items()},
         out_dir=str(train_raw.get("out_dir", "runs/student_smoke")),
+        tokenizer=str(train_raw.get("tokenizer", "data/tokenizer/tokenizer.json")),
         seq_len=int(train_raw.get("seq_len", 2048)),
         micro_batch_size=int(train_raw.get("micro_batch_size", 4)),
         grad_accum_steps=int(train_raw.get("grad_accum_steps", 4)),

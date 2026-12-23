@@ -8,6 +8,18 @@ import torch
 
 from pyrenoia.hf.adapter import HFGenerationResult
 from pyrenoia.model.transformer import StudentTransformer
+from pyrenoia.tools.protocol import ASSISTANT_END, ASSISTANT_START, EOS_TOKEN, Turn, format_turn
+
+
+def _resolve_eos_token_id(tokenizer: Any) -> int | None:
+    tok_eos = getattr(tokenizer, "eos_token_id", None)
+    if tok_eos is not None:
+        return int(tok_eos)
+    if hasattr(tokenizer, "token_to_id"):
+        cid = tokenizer.token_to_id(EOS_TOKEN)
+        if cid is not None:
+            return int(cid)
+    return None
 
 
 class StudentModelAdapter:
@@ -27,11 +39,9 @@ class StudentModelAdapter:
         self.model_name = model_name
         self.device = device or next(model.parameters()).device
         self.max_seq_len = model.cfg.max_seq_len
-        if eos_token_id is not None:
-            self.eos_token_id: int | None = int(eos_token_id)
-        else:
-            tok_eos = getattr(tokenizer, "eos_token_id", None)
-            self.eos_token_id = int(tok_eos) if tok_eos is not None else None
+        self.eos_token_id: int | None = (
+            int(eos_token_id) if eos_token_id is not None else _resolve_eos_token_id(tokenizer)
+        )
 
     def eval(self) -> StudentModelAdapter:
         self.model.eval()
@@ -63,9 +73,16 @@ class StudentModelAdapter:
                 )
             except (ValueError, TypeError, RuntimeError):
                 pass
-        lines = [f"{m['role'].capitalize()}: {m['content']}" for m in messages]
+        # Canonical pyrenoia protocol format matching format_turns_as_text()
+        lines: list[str] = []
+        for m in messages:
+            role = m["role"]
+            if role in {"system", "user", "assistant", "think", "call", "result"}:
+                lines.append(format_turn(Turn(role=role, content=m["content"])))
+            else:
+                lines.append(f"{role.capitalize()}: {m['content']}")
         if add_generation_prompt:
-            lines.append("Assistant:")
+            lines.append(ASSISTANT_START)
         return "\n".join(lines)
 
     def _encode_ids(self, text: str) -> list[int]:
@@ -99,10 +116,13 @@ class StudentModelAdapter:
         gen_ids: list[int] = []
         stopped_on: str | None = None
         text = ""
+        use_bf16 = self.device.type == "cuda"
+        effective_stops = tuple(dict.fromkeys([*stop_strings, ASSISTANT_END]))
 
         for _ in range(max_new_tokens):
             ctx = out[:, -self.max_seq_len :]
-            logits, _ = self.model(ctx, return_logits=True)
+            with torch.amp.autocast(device_type=self.device.type, dtype=torch.bfloat16, enabled=use_bf16):
+                logits, _ = self.model(ctx, return_logits=True)
             assert logits is not None
             next_logits = logits[:, -1, :]
             if temperature <= 0.0:
@@ -122,16 +142,19 @@ class StudentModelAdapter:
             )
             if self.eos_token_id is not None and next_id == self.eos_token_id:
                 break
-            if stop_strings:
-                text = self._decode_ids(gen_ids)
-                hit = next((s for s in stop_strings if s and s in text), None)
-                if hit is not None:
+            text = self._decode_ids(gen_ids)
+            hit = next((s for s in effective_stops if s and s in text), None)
+            if hit is not None:
+                if hit == ASSISTANT_END:
+                    text = text[: text.find(hit)]
+                else:
                     text = text[: text.find(hit) + len(hit)]
-                    stopped_on = hit
-                    break
+                stopped_on = hit
+                break
 
         if not text and gen_ids:
             text = self._decode_ids(gen_ids)
+        text = text.removesuffix(ASSISTANT_END)
 
         return HFGenerationResult(
             text=text.strip(),

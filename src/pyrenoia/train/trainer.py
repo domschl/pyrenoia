@@ -25,6 +25,7 @@ class TrainConfig:
     shard_root: str = "data/shards"
     domain_weights: dict[str, float] = field(default_factory=lambda: {"edu-en": 1.0})
     out_dir: str = "runs/student_smoke"
+    tokenizer: str = "data/tokenizer/tokenizer.json"
     seq_len: int = 2048
     micro_batch_size: int = 4
     grad_accum_steps: int = 4
@@ -80,6 +81,7 @@ def _save_checkpoint(
             "model_config": cfg.model.to_dict(),
             "wsd_config": cfg.wsd.to_dict(),
             "distill_config": cfg.distill.to_dict(),
+            "tokenizer": cfg.tokenizer,
         },
         path,
     )

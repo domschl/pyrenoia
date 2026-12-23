@@ -18,7 +18,7 @@ from pyrenoia.synthetic.calc_gen import generate_calc_tasks
 from pyrenoia.synthetic.dsl_gen import generate_dsl_tasks
 from pyrenoia.synthetic.logic_gen import generate_logic_tasks
 from pyrenoia.synthetic.retrieval_gen import generate_retrieval_tasks
-from pyrenoia.tools.protocol import Turn, format_turn
+from pyrenoia.tools.protocol import EOS_TOKEN, Turn, format_turn
 
 _COREF_NAMES = ("Elena", "Marcus", "Nadia", "Tomas", "Linnea", "Devon", "Sora", "Caleb", "Maren", "Oskar")
 _COREF_PLACES = ("Harbor Office", "North Depot", "West Lab", "River Library", "Glass Annex", "Hill Station")
@@ -75,14 +75,19 @@ def _gen_coreference_texts(count: int, rng: random.Random) -> list[str]:
         a, b = rng.sample(_COREF_NAMES, 2)
         p1, p2, p3 = rng.sample(_COREF_PLACES, 3)
         obj = rng.choice(_COREF_OBJECTS)
-        doc = (
-            f"User: {a} placed the {obj} inside the {p1}. Later that morning, {b} inspected it there "
-            f"and moved it to the {p2}. Before leaving, {a} picked it up from the {p2} and stored it "
-            f"in the {p3}. Where is the {obj} at the end of the day?\n"
-            f"Assistant: <|think|>Track {obj}: {p1} -> {p2} ({b}) -> {p3} ({a}).<|/think|>"
-            f"The {obj} is in the {p3}."
-        )
-        out.append(doc)
+        turns = [
+            Turn(
+                role="user",
+                content=(
+                    f"{a} placed the {obj} inside the {p1}. Later that morning, {b} inspected it there "
+                    f"and moved it to the {p2}. Before leaving, {a} picked it up from the {p2} and stored it "
+                    f"in the {p3}. Where is the {obj} at the end of the day?"
+                ),
+            ),
+            Turn(role="think", content=f"Track {obj}: {p1} -> {p2} ({b}) -> {p3} ({a})."),
+            Turn(role="assistant", content=f"The {obj} is in the {p3}."),
+        ]
+        out.append(format_turns_as_text(turns))
     return out
 
 
@@ -92,14 +97,19 @@ def _gen_syntax_semantics_texts(count: int, rng: random.Random) -> list[str]:
         topic, explanation = rng.choice(_SYN_TOPICS)
         name = rng.choice(_COREF_NAMES)
         place = rng.choice(_COREF_PLACES)
-        doc = (
-            f"Passage: At the {place}, {name} demonstrated {topic}. "
-            f"In simple terms, {explanation}. Because of this effect, engineers plan around {topic} "
-            f"when designing reliable equipment.\n"
-            f"User: Why does {name} observe {topic} at the {place}?\n"
-            f"Assistant: {topic.capitalize()} occurs because {explanation}."
-        )
-        out.append(doc)
+        turns = [
+            Turn(
+                role="user",
+                content=(
+                    f"Passage: At the {place}, {name} demonstrated {topic}. "
+                    f"In simple terms, {explanation}. Because of this effect, engineers plan around {topic} "
+                    f"when designing reliable equipment.\n"
+                    f"Why does {name} observe {topic} at the {place}?"
+                ),
+            ),
+            Turn(role="assistant", content=f"{topic.capitalize()} occurs because {explanation}."),
+        ]
+        out.append(format_turns_as_text(turns))
     return out
 
 
@@ -149,11 +159,14 @@ class SeededLlamaGenerator:
         concurrency: int = 4,
         deduplicator: TextDeduplicator | None = None,
     ) -> None:
+        self.concurrency = max(1, int(concurrency))
         if isinstance(adapter_or_target, LlamaServerAdapter):
             self.adapter = adapter_or_target
         else:
-            self.adapter = LlamaServerAdapter(adapter_or_target)
-        self.concurrency = max(1, int(concurrency))
+            self.adapter = LlamaServerAdapter(
+                adapter_or_target,
+                extra_server_args=("-np", str(self.concurrency)),
+            )
         self.deduplicator = deduplicator or TextDeduplicator()
 
     def _build_prompt(self, axis: str, seed: dict[str, str]) -> str:
@@ -250,7 +263,13 @@ def pack_texts_to_shards(
 
     if eos_token_id is None:
         tok_eos = getattr(tokenizer, "eos_token_id", None)
-        eos_id: int | None = int(tok_eos) if tok_eos is not None else None
+        if tok_eos is not None:
+            eos_id: int | None = int(tok_eos)
+        elif hasattr(tokenizer, "token_to_id"):
+            cid = tokenizer.token_to_id(EOS_TOKEN)
+            eos_id = int(cid) if cid is not None else None
+        else:
+            eos_id = None
     else:
         eos_id = int(eos_token_id)
 

@@ -81,6 +81,12 @@ def test_generate_and_evaluate_diagnostic_probes() -> None:
     assert all(math.isclose(v, 1.0) for v in report["axis_scores"].values())
 
     assert not score_probe_response("His favorite color is blue.", probes_a[-1])
+    # Prompt echoing must score False across every axis
+    for probe in probes_a:
+        assert not score_probe_response(probe.prompt, probe), f"Echo passed on axis {probe.axis}"
+        assert not score_probe_response(f"{probe.prompt} extra noise", probe), (
+            f"Noisy echo passed on axis {probe.axis}"
+        )
 
 
 def test_verify_record_and_deduplicator() -> None:

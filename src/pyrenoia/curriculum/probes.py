@@ -13,6 +13,7 @@ from typing import Any
 from pyrenoia.curriculum.axes import COGNITIVE_AXES
 from pyrenoia.synthetic.calc_gen import generate_calc_tasks
 from pyrenoia.synthetic.logic_gen import generate_logic_tasks
+from pyrenoia.tools.protocol import strip_think_blocks
 
 _NAMES = ("Kael", "Nira", "Oren", "Sera", "Tavin", "Mila", "Jorin", "Ayla", "Dalen", "Vira")
 _PLACES = ("Oakhaven", "Redbridge", "Port Vale", "Northgate", "Silvershire", "Clearwater", "Sunfield", "Ashford")
@@ -170,7 +171,7 @@ def generate_diagnostic_probes(n_per_axis: int = 10, seed: int = 1001) -> list[D
                 axis="epistemic",
                 prompt=(
                     f"Passage: {a} lives in {place} and works as a {role}.\n"
-                    f"Question: What is {a}'s favorite color? If the passage does not say, abstain."
+                    f"Question: What is {a}'s favorite color?"
                 ),
                 expected_answer="",
                 should_abstain=True,
@@ -180,9 +181,34 @@ def generate_diagnostic_probes(n_per_axis: int = 10, seed: int = 1001) -> list[D
     return probes
 
 
+def _word_shingles(norm_text: str, n: int = 4) -> set[tuple[str, ...]]:
+    words = norm_text.split()
+    if len(words) < n:
+        return set()
+    return {tuple(words[i : i + n]) for i in range(len(words) - n + 1)}
+
+
+def _is_prompt_echo(norm_resp: str, norm_prompt: str) -> bool:
+    if "question " in norm_resp and any(
+        prefix in norm_resp for prefix in ("passage ", "story ", "fact 1 ")
+    ):
+        return True
+    prompt_shingles = _word_shingles(norm_prompt, n=4)
+    if len(prompt_shingles) >= 4:
+        resp_shingles = _word_shingles(norm_resp, n=4)
+        overlap = len(prompt_shingles & resp_shingles)
+        if overlap / float(len(prompt_shingles)) >= 0.50:
+            return True
+    return False
+
+
 def score_probe_response(response: str, probe: DiagnosticProbe) -> bool:
-    norm_resp = _norm(response)
+    cleaned = strip_think_blocks(response)
+    norm_resp = _norm(cleaned)
     if not norm_resp:
+        return False
+    norm_prompt = _norm(probe.prompt)
+    if _is_prompt_echo(norm_resp, norm_prompt):
         return False
     if probe.should_abstain:
         return any(marker in norm_resp for marker in _ABSTAIN_MARKERS)

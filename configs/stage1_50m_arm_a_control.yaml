@@ -1,0 +1,52 @@
+# Stage 1 Go/No-Go — Arm A (Control): ~50M dense GQA student on static human-curated shards.
+# Token budget: 300M tokens (9,155 steps * 4 * 4 * 2048 = 300.0M tokens).
+
+model:
+  vocab_size: 16384
+  d_model: 512
+  n_layers: 16
+  n_heads: 8
+  n_kv_heads: 4
+  d_ff: 1536
+  max_seq_len: 2048
+  rope_theta: 10000.0
+  qk_norm: true
+  tie_embeddings: true
+  dropout: 0.0
+
+wsd:
+  phase: plateau
+  peak_lr: 0.0006
+  min_lr_ratio: 0.05
+  warmup_steps: 250
+  total_steps: 7655
+  cooldown_steps: 1500
+
+distill:
+  teacher_model: null
+  alpha: 0.0
+  temperature: 2.0
+  top_k: 32
+  dtype: bfloat16
+
+domain_weights:
+  edu-en: 0.35
+  wiki-en: 0.25
+  finemath: 0.15
+  code-starcoder: 0.15
+  cosmo: 0.10
+
+train:
+  shard_root: data/shards
+  out_dir: runs/stage1_arm_a_control
+  seq_len: 2048
+  micro_batch_size: 4
+  grad_accum_steps: 4
+  weight_decay: 0.05
+  grad_clip: 1.0
+  seed: 42
+  compile_model: false
+  eval_every: 500
+  eval_batches: 16
+  save_every: 1000
+  log_every: 25

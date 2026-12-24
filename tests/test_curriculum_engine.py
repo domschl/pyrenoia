@@ -183,6 +183,32 @@ def test_format_turns_as_text_matches_harness_lockstep() -> None:
     assert chat_rendered.startswith("system:sys||user:2+2?||assistant:<|think|>compute<|/think|>")
 
 
+def test_combine_two_stage_scores() -> None:
+    from pyrenoia.curriculum import combine_two_stage_scores
+
+    zero_probes = {a: 0.0 for a in COGNITIVE_AXES}
+    val_losses = {a: 1.0 for a in COGNITIVE_AXES}
+    val_losses["symbolic_dsl"] = 3.0
+    val_losses["epistemic"] = 2.0
+
+    # Early phase: probe_mean=0.0 -> gamma=0.0, pure val_loss mastery (higher loss -> lower score)
+    combined_early, gamma_early = combine_two_stage_scores(zero_probes, val_losses)
+    assert math.isclose(gamma_early, 0.0)
+    assert combined_early["symbolic_dsl"] < combined_early["epistemic"] < combined_early["extract_1hop"]
+
+    # Transition regime: probe_mean=0.12 -> 0 < gamma < 1
+    mid_probes = {a: 0.12 for a in COGNITIVE_AXES}
+    _, gamma_mid = combine_two_stage_scores(mid_probes, val_losses)
+    assert 0.0 < gamma_mid < 1.0
+
+    # Late phase: probe_mean >= 0.25 -> gamma=1.0, exact probe scores
+    high_probes = {a: 0.40 for a in COGNITIVE_AXES}
+    high_probes["formal_logic"] = 0.80
+    combined_late, gamma_late = combine_two_stage_scores(high_probes, val_losses)
+    assert math.isclose(gamma_late, 1.0)
+    assert math.isclose(combined_late["formal_logic"], 0.80)
+
+
 def test_seeded_llama_generator_concurrent_mock() -> None:
     replies = [
         "Evaporation turns liquid water into vapor when heated. Q: Why? A: Added thermal energy.",

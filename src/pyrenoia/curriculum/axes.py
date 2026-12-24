@@ -60,3 +60,34 @@ def compute_adaptive_weights(
     }
     floored = {axis: max(min_weight, w) for axis, w in blended.items()}
     return _normalize(floored)
+
+
+def combine_two_stage_scores(
+    probe_scores: dict[str, float],
+    axis_val_losses: dict[str, float] | None = None,
+    *,
+    probe_ramp_start: float = 0.02,
+    probe_ramp_full: float = 0.25,
+) -> tuple[dict[str, float], float]:
+    """Blend early continuous per-axis val_loss mastery with late generative probe scores.
+
+    Returns (combined_scores, gamma) where gamma in [0, 1] is the probe weight.
+    When probe_mean <= probe_ramp_start, gamma=0.0 (pure val_loss sensor avoids blind 0% probes).
+    When probe_mean >= probe_ramp_full, gamma=1.0 (pure generative probe accuracy).
+    """
+    if not axis_val_losses:
+        return dict(probe_scores), 1.0
+
+    probe_mean = sum(float(probe_scores.get(a, 0.0)) for a in COGNITIVE_AXES) / float(len(COGNITIVE_AXES))
+    span = max(1e-6, probe_ramp_full - probe_ramp_start)
+    gamma = min(1.0, max(0.0, (probe_mean - probe_ramp_start) / span))
+
+    max_loss = max(1e-6, max(float(v) for v in axis_val_losses.values()))
+    combined: dict[str, float] = {}
+    for axis in COGNITIVE_AXES:
+        loss_val = float(axis_val_losses.get(axis, max_loss))
+        loss_weakness = min(1.0, max(0.0, loss_val / max_loss))
+        loss_mastery = 1.0 - 0.8 * loss_weakness
+        p_score = min(1.0, max(0.0, float(probe_scores.get(axis, 0.0))))
+        combined[axis] = (1.0 - gamma) * loss_mastery + gamma * p_score
+    return combined, gamma

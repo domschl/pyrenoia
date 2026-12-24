@@ -1,6 +1,11 @@
 """Epoch 3 adaptive curriculum, diagnostic probes, verifier, and Tier A/B/C data engine."""
 
-from pyrenoia.curriculum.axes import COGNITIVE_AXES, compute_adaptive_weights, uniform_axis_weights
+from pyrenoia.curriculum.axes import (
+    COGNITIVE_AXES,
+    combine_two_stage_scores,
+    compute_adaptive_weights,
+    uniform_axis_weights,
+)
 from pyrenoia.curriculum.generator import (
     SeededLlamaGenerator,
     format_turns_as_text,
@@ -20,6 +25,7 @@ __all__ = [
     "DiagnosticProbe",
     "SeededLlamaGenerator",
     "TextDeduplicator",
+    "combine_two_stage_scores",
     "compute_adaptive_weights",
     "evaluate_diagnostic_probes",
     "format_turns_as_text",

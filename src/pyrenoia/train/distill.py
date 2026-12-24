@@ -15,6 +15,7 @@ class DistillConfig:
     """Configuration for online sparse top-k KL logit distillation."""
 
     teacher_model: str | None = None
+    offline_cache: bool = False
     alpha: float = 0.5
     temperature: float = 2.0
     top_k: int = 32
@@ -120,3 +121,29 @@ class OnlineLogitDistiller:
             kl_mean = kl_per_tok.mean()
 
         return kl_mean * (t_temp * t_temp)
+
+
+def compute_offline_topk_kl(
+    student_logits: torch.Tensor,
+    topk_idx: torch.Tensor,
+    topk_val: torch.Tensor,
+    *,
+    temperature: float = 2.0,
+    labels: torch.Tensor | None = None,
+) -> torch.Tensor:
+    """Compute shifted top-k KL(p_teacher || p_student) * T^2 from pre-cached teacher logits."""
+    t_temp = float(temperature)
+    shift_student = student_logits[:, :-1, :]
+    p_t = F.softmax(topk_val.float() / t_temp, dim=-1)
+    s_top = torch.gather(shift_student / t_temp, dim=-1, index=topk_idx)
+    log_p_s = F.log_softmax(s_top.float(), dim=-1)
+    kl_per_tok = torch.sum(p_t * (torch.log(p_t.clamp_min(1e-12)) - log_p_s), dim=-1)
+
+    if labels is not None:
+        mask = (labels[:, 1:] != -100).to(kl_per_tok.dtype)
+        denom = mask.sum().clamp_min(1.0)
+        kl_mean = (kl_per_tok * mask).sum() / denom
+    else:
+        kl_mean = kl_per_tok.mean()
+
+    return kl_mean * (t_temp * t_temp)

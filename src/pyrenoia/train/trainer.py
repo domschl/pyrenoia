@@ -13,7 +13,7 @@ from torch import nn
 
 from pyrenoia.model import StudentConfig, StudentTransformer
 from pyrenoia.train.data import MixedDomainBatcher, load_domain_datasets
-from pyrenoia.train.distill import DistillConfig, OnlineLogitDistiller
+from pyrenoia.train.distill import DistillConfig, OnlineLogitDistiller, compute_offline_topk_kl
 from pyrenoia.train.wsd import WSDConfig, get_wsd_lr
 
 
@@ -154,8 +154,9 @@ def train_student(
     if cfg.compile_model and dev.type == "cuda":
         train_model = torch.compile(model)  # type: ignore[assignment]
 
+    use_offline_distill = bool(cfg.distill.offline_cache)
     distiller: OnlineLogitDistiller | None = None
-    if cfg.distill.teacher_model or teacher is not None:
+    if not use_offline_distill and (cfg.distill.teacher_model or teacher is not None):
         distiller = OnlineLogitDistiller(cfg.distill, device=dev, teacher=teacher)
 
     train_datasets = load_domain_datasets(
@@ -163,6 +164,8 @@ def train_student(
         cfg.domain_weights,
         split="train",
         vocab_size=cfg.model.vocab_size,
+        load_teacher_topk=use_offline_distill,
+        top_k=cfg.distill.top_k,
     )
     train_batcher = MixedDomainBatcher(train_datasets, cfg.domain_weights, seed=cfg.seed)
 
@@ -180,7 +183,8 @@ def train_student(
 
     total_steps = cfg.wsd.cooldown_steps if cfg.wsd.phase == "cooldown" else cfg.wsd.total_steps
     tokens_per_step = cfg.micro_batch_size * cfg.grad_accum_steps * cfg.seq_len
-    alpha = float(cfg.distill.alpha) if distiller is not None else 0.0
+    use_any_distill = use_offline_distill or (distiller is not None)
+    alpha = float(cfg.distill.alpha) if use_any_distill else 0.0
 
     train_model.train()
     last_metrics: dict[str, Any] = {}
@@ -198,17 +202,37 @@ def train_student(
         kl_acc = 0.0
 
         for _ in range(cfg.grad_accum_steps):
-            batch = train_batcher.next_batch(cfg.micro_batch_size, cfg.seq_len)[:, : cfg.seq_len].to(
-                dev, non_blocking=True
-            )
+            if use_offline_distill:
+                raw_batch, topk_idx, topk_val = train_batcher.next_batch_with_logits(
+                    cfg.micro_batch_size, cfg.seq_len
+                )
+                batch = raw_batch[:, : cfg.seq_len].to(dev, non_blocking=True)
+                topk_idx = topk_idx.to(dev, non_blocking=True)
+                topk_val = topk_val.to(dev, non_blocking=True)
+            else:
+                batch = train_batcher.next_batch(cfg.micro_batch_size, cfg.seq_len)[:, : cfg.seq_len].to(
+                    dev, non_blocking=True
+                )
+                topk_idx = None
+                topk_val = None
             with torch.amp.autocast(device_type=dev.type, dtype=torch.bfloat16, enabled=use_bf16):
                 logits, ce_loss = train_model(
                     batch,
                     labels=batch,
-                    return_logits=(distiller is not None),
+                    return_logits=use_any_distill,
                 )
                 assert ce_loss is not None
-                if distiller is not None:
+                if use_offline_distill:
+                    assert logits is not None and topk_idx is not None and topk_val is not None
+                    kl_loss = compute_offline_topk_kl(
+                        logits,
+                        topk_idx,
+                        topk_val,
+                        temperature=cfg.distill.temperature,
+                        labels=batch,
+                    )
+                    loss = (1.0 - alpha) * ce_loss + alpha * kl_loss
+                elif distiller is not None:
                     assert logits is not None
                     kl_loss = distiller.compute_kl_loss(batch, logits, labels=batch)
                     loss = (1.0 - alpha) * ce_loss + alpha * kl_loss

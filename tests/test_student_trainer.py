@@ -229,3 +229,64 @@ def test_train_student_plateau_resume_cooldown_cpu(tmp_path: Path) -> None:
     assert res2["phase"] == "cooldown"
     assert res2["tokens_seen"] > res1["tokens_seen"]
     assert (out_cool / "latest.pt").is_file()
+
+
+def test_offline_topk_distillation_cpu(tmp_path: Path) -> None:
+    from pyrenoia.train import compute_offline_topk_kl
+
+    vocab_size = 64
+    top_k = 8
+    n_tok = 200
+    shard_dir = tmp_path / "shards" / "d1"
+    _write_dummy_shard(shard_dir / "train_0000.bin", n_tok, vocab_size, seed=21)
+
+    rng = np.random.default_rng(22)
+    idx = rng.integers(0, vocab_size, size=(n_tok, top_k), dtype=np.uint32)
+    val = rng.normal(0.0, 1.0, size=(n_tok, top_k)).astype(np.float16)
+    idx.tofile(shard_dir / "train_0000.topk_idx.bin")
+    val.tofile(shard_dir / "train_0000.topk_val.bin")
+
+    ds = PackedShardDataset(shard_dir, split="train", vocab_size=vocab_size, load_teacher_topk=True, top_k=top_k)
+    toks, t_idx, t_val = ds.sample_sequences_with_logits(2, 16, np.random.default_rng(3))
+    assert toks.shape == (2, 17)
+    assert t_idx.shape == (2, 15, top_k)
+    assert t_val.shape == (2, 15, top_k)
+
+    model_cfg = StudentConfig(
+        vocab_size=vocab_size,
+        d_model=16,
+        n_layers=1,
+        n_heads=2,
+        n_kv_heads=1,
+        d_ff=32,
+        max_seq_len=32,
+    )
+    student = StudentTransformer(model_cfg)
+    inp = toks[:, :16]
+    logits, ce = student(inp, labels=inp, return_logits=True)
+    assert logits is not None and ce is not None
+    kl = compute_offline_topk_kl(logits, t_idx, t_val, temperature=2.0, labels=inp)
+    assert torch.isfinite(kl) and float(kl.item()) >= 0.0
+    (0.5 * ce + 0.5 * kl).backward()
+    assert student.tok_emb.weight.grad is not None
+
+    out_dir = tmp_path / "offline_run"
+    res = train_student(
+        TrainConfig(
+            model=model_cfg,
+            wsd=WSDConfig(phase="plateau", peak_lr=1e-3, warmup_steps=1, total_steps=2),
+            distill=DistillConfig(offline_cache=True, alpha=0.5, temperature=2.0, top_k=top_k),
+            shard_root=str(tmp_path / "shards"),
+            domain_weights={"d1": 1.0},
+            out_dir=str(out_dir),
+            seq_len=16,
+            micro_batch_size=2,
+            grad_accum_steps=1,
+            eval_every=2,
+            save_every=2,
+            log_every=1,
+        ),
+        device=torch.device("cpu"),
+    )
+    assert res["step"] == 2
+    assert res["kl_loss"] > 0.0

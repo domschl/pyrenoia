@@ -213,6 +213,7 @@ def main() -> int:
             domain_weights=current_weights,
             out_dir=str(round_dir),
             resume_from=resume_ckpt,
+            seed=base_cfg.seed + r * 1009,
         )
         t_tr = time.perf_counter()
         metrics = train_student(round_cfg, device=device)
@@ -282,6 +283,7 @@ def main() -> int:
         domain_weights=current_weights,
         out_dir=str(cool_dir),
         resume_from=resume_ckpt,
+        seed=base_cfg.seed + 9999,
     )
     t_cd = time.perf_counter()
     cool_metrics = train_student(cool_cfg, device=device)

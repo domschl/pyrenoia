@@ -47,8 +47,8 @@ train:
   out_dir: runs/stage1_arm_c_v3_offline4b
   tokenizer: Qwen/Qwen3-0.6B
   seq_len: 2048
-  micro_batch_size: 2
-  grad_accum_steps: 8
+  micro_batch_size: 1
+  grad_accum_steps: 16
   weight_decay: 0.05
   grad_clip: 1.0
   seed: 142

@@ -152,7 +152,11 @@ def train_student(
 
     train_model: nn.Module = model
     if cfg.compile_model and dev.type == "cuda":
-        train_model = torch.compile(model)  # type: ignore[assignment]
+        try:
+            train_model = torch.compile(model)  # type: ignore[assignment]
+        except Exception as exc:  # noqa: BLE001
+            print(f"[warn] torch.compile failed ({type(exc).__name__}: {exc}); falling back to eager.", flush=True)
+            train_model = model
 
     use_offline_distill = bool(cfg.distill.offline_cache)
     distiller: OnlineLogitDistiller | None = None

@@ -208,6 +208,26 @@ def test_combine_two_stage_scores() -> None:
     assert math.isclose(gamma_late, 1.0)
     assert math.isclose(combined_late["formal_logic"], 0.80)
 
+    # Marginal Learning Progress: fast-dropping axis prioritized over flat high-entropy axis
+    prev_losses = {a: 2.0 for a in COGNITIVE_AXES}
+    prev_losses["syntax_semantics"] = 3.0
+    curr_losses = {a: 1.98 for a in COGNITIVE_AXES}
+    curr_losses["syntax_semantics"] = 2.98  # flat high-entropy prose
+    curr_losses["formal_logic"] = 1.20  # fast learning progress
+    combined_mlp, gamma_mlp = combine_two_stage_scores(zero_probes, curr_losses, prev_losses)
+    assert math.isclose(gamma_mlp, 0.0)
+    assert combined_mlp["formal_logic"] < combined_mlp["syntax_semantics"]
+
+    # Bounded adaptive weights stay within [min_weight, max_weight] and sum to 1.0
+    capped = compute_adaptive_weights(
+        {**{a: 0.99 for a in COGNITIVE_AXES}, "symbolic_dsl": 0.0},
+        replay_ratio=0.0,
+        min_weight=0.05,
+        max_weight=0.20,
+    )
+    assert math.isclose(sum(capped.values()), 1.0, rel_tol=1e-6)
+    assert all(0.05 - 1e-6 <= w <= 0.20 + 1e-6 for w in capped.values())
+
 
 def test_seeded_llama_generator_concurrent_mock() -> None:
     replies = [

@@ -175,7 +175,8 @@ def main() -> int:
     parser.add_argument("--adaptive-rounds", type=int, default=1)
     parser.add_argument("--replay-ratio", type=float, default=0.60)
     parser.add_argument("--probe-n-per-axis", type=int, default=12)
-    parser.add_argument("--two-stage-sensor", action="store_true", help="Blend early val_loss with late probes.")
+    parser.add_argument("--two-stage-sensor", action="store_true", help="Blend early val_loss/progress with late probes.")
+    parser.add_argument("--max-axis-weight", type=float, default=None, help="Optional upper cap per cognitive axis (defaults to 0.20 with --two-stage-sensor).")
     parser.add_argument("--sensor-val-batches", type=int, default=8)
     parser.add_argument("--skip-holdout-evals", action="store_true")
     parser.add_argument("--out-dir", type=str, default=None)
@@ -196,6 +197,12 @@ def main() -> int:
     current_weights = dict(base_cfg.domain_weights)
     resume_ckpt: str | None = base_cfg.resume_from
     round_logs: list[dict[str, Any]] = []
+    prev_axis_val_losses: dict[str, float] | None = None
+    effective_max_weight = (
+        args.max_axis_weight
+        if args.max_axis_weight is not None
+        else (0.20 if args.two_stage_sensor else None)
+    )
     train_wall_s = 0.0
     sensor_wall_s = 0.0
     eval_wall_s = 0.0
@@ -244,7 +251,10 @@ def main() -> int:
             effective_scores, gamma = combine_two_stage_scores(
                 probe_report["axis_scores"],
                 axis_val_losses if args.two_stage_sensor else None,
+                prev_axis_val_losses=prev_axis_val_losses if args.two_stage_sensor else None,
             )
+            if axis_val_losses is not None:
+                prev_axis_val_losses = dict(axis_val_losses)
             log_entry["probe_axis_scores"] = probe_report["axis_scores"]
             log_entry["probe_mean"] = probe_report["mean_score"]
             log_entry["sensor_gamma"] = gamma
@@ -260,6 +270,7 @@ def main() -> int:
                 effective_scores,
                 prev_weights=prev_axes,
                 replay_ratio=args.replay_ratio,
+                max_weight=effective_max_weight,
             )
             axis_scale = 1.0 - anchor_sum
             current_weights = {

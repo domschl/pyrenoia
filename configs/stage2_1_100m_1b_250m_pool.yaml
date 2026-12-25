@@ -1,0 +1,59 @@
+# Stage 2.1 — ~107.75M tot / 88.10M non-emb dense GQA student, 1.0B tokens on ~250M unique pool (~4x passes!)
+# Solves Stage 2.0's ~10x-pass overfitting tail (which forced R7 early-stop cooldown).
+# Balanced extract_1hop : epistemic (0.13 : 0.11) + K=10 Marginal Learning Progress + [0.05, 0.20] caps.
+
+model:
+  vocab_size: 151936
+  d_model: 768
+  n_layers: 14
+  n_heads: 12
+  n_kv_heads: 4
+  d_ff: 2048
+  max_seq_len: 2048
+  rope_theta: 10000.0
+  d_emb: 128
+  qk_norm: true
+  tie_embeddings: true
+  dropout: 0.0
+
+wsd:
+  phase: plateau
+  peak_lr: 0.0005
+  min_lr_ratio: 0.05
+  warmup_steps: 400
+  total_steps: 26000
+  cooldown_steps: 4518
+
+distill:
+  teacher_model: null
+  offline_cache: true
+  alpha: 0.5
+  temperature: 2.0
+  top_k: 16
+  dtype: bfloat16
+
+domain_weights:
+  general_en: 0.20
+  extract_1hop: 0.13
+  multihop: 0.12
+  syntax_semantics: 0.11
+  symbolic_dsl: 0.12
+  formal_logic: 0.11
+  coreference: 0.10
+  epistemic: 0.11
+
+train:
+  shard_root: data/epoch3_shards_qwen_250m
+  out_dir: runs/stage2_1_100m_1b_250m_pool
+  tokenizer: Qwen/Qwen3-0.6B
+  seq_len: 2048
+  micro_batch_size: 1
+  grad_accum_steps: 16
+  weight_decay: 0.05
+  grad_clip: 1.0
+  seed: 3030
+  compile_model: true
+  eval_every: 1000
+  eval_batches: 16
+  save_every: 2000
+  log_every: 50

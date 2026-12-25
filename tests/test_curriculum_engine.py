@@ -138,6 +138,36 @@ def test_tier_a_all_axes_and_pack_shards(tmp_path: Path, vocab_size: int) -> Non
         assert ds.total_tokens == meta["tokens_train"]
 
 
+def test_pack_texts_to_shards_append(tmp_path: Path) -> None:
+    tok = _SimpleTok()
+    axis_dir = tmp_path / "append_axis"
+    m1 = pack_texts_to_shards(
+        ["first document alpha beta", "second document gamma delta"],
+        axis_dir,
+        tok,
+        vocab_size=16384,
+        val_fraction=0.5,
+        seed=1,
+    )
+    assert (axis_dir / "train_0000.bin").is_file()
+    assert (axis_dir / "val_0000.bin").is_file()
+    orig_val_bytes = (axis_dir / "val_0000.bin").read_bytes()
+
+    m2 = pack_texts_to_shards(
+        ["third document epsilon zeta"],
+        axis_dir,
+        tok,
+        vocab_size=16384,
+        append=True,
+        seed=2,
+    )
+    assert (axis_dir / "train_0001.bin").is_file()
+    assert (axis_dir / "val_0000.bin").read_bytes() == orig_val_bytes
+    assert m2["tokens_train"] > m1["tokens_train"]
+    ds = PackedShardDataset(axis_dir, split="train", vocab_size=16384)
+    assert ds.total_tokens == m2["tokens_train"]
+
+
 def test_format_turns_as_text_matches_harness_lockstep() -> None:
     from pyrenoia.curriculum import format_turns_as_text
     from pyrenoia.tools.protocol import Turn

@@ -30,9 +30,21 @@ from pyrenoia.tools.protocol import (
     format_turn,
 )
 
-_COREF_NAMES = ("Elena", "Marcus", "Nadia", "Tomas", "Linnea", "Devon", "Sora", "Caleb", "Maren", "Oskar")
-_COREF_PLACES = ("Harbor Office", "North Depot", "West Lab", "River Library", "Glass Annex", "Hill Station")
-_COREF_OBJECTS = ("sample box", "blueprint tube", "field ledger", "calibration kit", "brass compass", "signal relay")
+_COREF_NAMES = (
+    "Elena", "Marcus", "Nadia", "Tomas", "Linnea", "Devon", "Sora", "Caleb",
+    "Maren", "Oskar", "Tessa", "Dorian", "Miriam", "Felix", "Clara", "Victor",
+    "Astrid", "Julian", "Priya", "Hector", "Sylvia", "Rowan", "Freya", "Gideon",
+)
+_COREF_PLACES = (
+    "Harbor Office", "North Depot", "West Lab", "River Library", "Glass Annex", "Hill Station",
+    "East Foundry", "Oak Greenhouse", "South Hangar", "Pier Warehouse", "Stone Archive", "Solar Terrace",
+    "Map Room", "Tool Shed", "Bridge Tower", "Dockyard Gate", "Pine Cabin", "Atrium Desk",
+)
+_COREF_OBJECTS = (
+    "sample box", "blueprint tube", "field ledger", "calibration kit", "brass compass", "signal relay",
+    "pressure gauge", "seed canister", "copper coil", "survey satchel", "lens case", "sensor pack",
+    "battery brick", "radio unit", "water flask", "glass prism", "chart folder", "cable reel",
+)
 _SYN_TOPICS = (
     ("evaporation", "liquid water turns into vapor when warmed"),
     ("friction", "surfaces rubbing together slow moving objects and generate heat"),
@@ -40,6 +52,24 @@ _SYN_TOPICS = (
     ("erosion", "wind and flowing water gradually wear away soil and rock"),
     ("condensation", "cooled water vapor forms tiny droplets on cold surfaces"),
     ("buoyancy", "objects lighter than the fluid they displace float upward"),
+    ("refraction", "light bends when it passes from one transparent medium into another"),
+    ("conduction", "heat flows through solid materials from warmer regions to cooler ones"),
+    ("convection", "warm fluid rises while cooler fluid sinks, transferring heat"),
+    ("germination", "seeds sprout when they receive enough moisture, warmth, and oxygen"),
+    ("corrosion", "exposed metal reacts chemically with oxygen and moisture over time"),
+    ("diffusion", "particles spread out from high concentration toward low concentration"),
+    ("inertia", "moving objects keep moving unless an outside force changes their motion"),
+    ("compression", "squeezing a material reduces its volume and raises internal pressure"),
+    ("resonance", "periodic pushes at an object's natural frequency amplify its vibration"),
+    ("filtration", "porous media trap solid particles while letting liquid or gas pass"),
+    ("oxidation", "substances lose electrons when they react with oxygen or similar agents"),
+    ("reflection", "waves bounce back off smooth boundaries at a matching angle"),
+    ("absorption", "materials take in incoming wave energy and often turn it into heat"),
+    ("capillary action", "liquid climbs narrow tubes because adhesive forces pull it upward"),
+    ("expansion", "most materials grow slightly larger when their temperature increases"),
+    ("static charge", "rubbing certain insulators transfers electrons and creates attraction"),
+    ("deposition", "slowed water or wind drops sediment it can no longer carry"),
+    ("thermal lag", "dense materials heat up and cool down more slowly than light ones"),
 )
 
 _AXIS_PROMPTS: dict[str, str] = {
@@ -129,16 +159,38 @@ def _gen_coreference_texts(count: int, rng: random.Random, tokenizer: Any = None
         a, b = rng.sample(_COREF_NAMES, 2)
         p1, p2, p3 = rng.sample(_COREF_PLACES, 3)
         obj = rng.choice(_COREF_OBJECTS)
+        style = rng.randint(0, 3)
+        if style == 0:
+            user_txt = (
+                f"{a} placed the {obj} inside the {p1}. Later that morning, {b} inspected it there "
+                f"and moved it to the {p2}. Before leaving, {a} picked it up from the {p2} and stored it "
+                f"in the {p3}. Where is the {obj} at the end of the day?"
+            )
+            think_txt = f"Track {obj}: {p1} -> {p2} ({b}) -> {p3} ({a})."
+        elif style == 1:
+            user_txt = (
+                f"At noon, the {obj} was resting in the {p1}. {b} carried it over to the {p2} for testing, "
+                f"then asked {a} to take it away. {a} brought it straight to the {p3} and locked the door. "
+                f"Which location currently holds the {obj}?"
+            )
+            think_txt = f"Follow movements of {obj}: started {p1}, moved to {p2}, ended {p3}."
+        elif style == 2:
+            user_txt = (
+                f"After collecting the {obj} from the {p1}, {a} handed it to {b}. "
+                f"{b} temporarily set it down in the {p2} before finally delivering it to the {p3}. "
+                f"Where did the {obj} end up?"
+            )
+            think_txt = f"{a} -> {b} moved {obj}: {p1} -> {p2} -> {p3}."
+        else:
+            user_txt = (
+                f"Note: {a} left a {obj} in the {p1}. Someone moved it to the {p2} at 14:00, "
+                f"and {b} later transferred it from there to the {p3} because it was needed upstairs. "
+                f"If you need the {obj} now, where should you look?"
+            )
+            think_txt = f"Latest location of {obj} is {p3} after {p1} -> {p2}."
         turns = [
-            Turn(
-                role="user",
-                content=(
-                    f"{a} placed the {obj} inside the {p1}. Later that morning, {b} inspected it there "
-                    f"and moved it to the {p2}. Before leaving, {a} picked it up from the {p2} and stored it "
-                    f"in the {p3}. Where is the {obj} at the end of the day?"
-                ),
-            ),
-            Turn(role="think", content=f"Track {obj}: {p1} -> {p2} ({b}) -> {p3} ({a})."),
+            Turn(role="user", content=user_txt),
+            Turn(role="think", content=think_txt),
             Turn(role="assistant", content=f"The {obj} is in the {p3}."),
         ]
         out.append(format_turns_as_text(turns, tokenizer=tokenizer))
@@ -151,17 +203,30 @@ def _gen_syntax_semantics_texts(count: int, rng: random.Random, tokenizer: Any =
         topic, explanation = rng.choice(_SYN_TOPICS)
         name = rng.choice(_COREF_NAMES)
         place = rng.choice(_COREF_PLACES)
+        style = rng.randint(0, 2)
+        if style == 0:
+            user_txt = (
+                f"Passage: At the {place}, {name} demonstrated {topic}. "
+                f"In simple terms, {explanation}. Because of this effect, engineers plan around {topic} "
+                f"when designing reliable equipment.\n"
+                f"Why does {name} observe {topic} at the {place}?"
+            )
+            ans_txt = f"{topic.capitalize()} occurs because {explanation}."
+        elif style == 1:
+            user_txt = (
+                f"During a field review at the {place}, {name} explained that {explanation}. "
+                f"Which physical principle was {name} describing, and what causes it?"
+            )
+            ans_txt = f"{name} was describing {topic}: {explanation}."
+        else:
+            user_txt = (
+                f"In plain words, summarize what happens during {topic} based on this note: "
+                f"\"At the {place}, {topic} is observed whenever {explanation}.\""
+            )
+            ans_txt = f"During {topic}, {explanation}."
         turns = [
-            Turn(
-                role="user",
-                content=(
-                    f"Passage: At the {place}, {name} demonstrated {topic}. "
-                    f"In simple terms, {explanation}. Because of this effect, engineers plan around {topic} "
-                    f"when designing reliable equipment.\n"
-                    f"Why does {name} observe {topic} at the {place}?"
-                ),
-            ),
-            Turn(role="assistant", content=f"{topic.capitalize()} occurs because {explanation}."),
+            Turn(role="user", content=user_txt),
+            Turn(role="assistant", content=ans_txt),
         ]
         out.append(format_turns_as_text(turns, tokenizer=tokenizer))
     return out
@@ -294,15 +359,33 @@ def _write_split_shards(
     *,
     dtype: type[np.unsignedinteger[Any]],
     max_tokens_per_shard: int,
+    start_idx: int = 0,
 ) -> int:
     if not token_ids:
         return 0
     arr = np.asarray(token_ids, dtype=dtype)
-    for shard_idx, start in enumerate(range(0, len(arr), max_tokens_per_shard)):
+    for offset, start in enumerate(range(0, len(arr), max_tokens_per_shard)):
         chunk = arr[start : start + max_tokens_per_shard]
-        path = out_dir / f"{split}_{shard_idx:04d}.bin"
+        path = out_dir / f"{split}_{start_idx + offset:04d}.bin"
         chunk.tofile(path)
     return int(arr.shape[0])
+
+
+def _next_shard_index(out_dir: Path, split: str) -> int:
+    existing = [
+        p
+        for p in out_dir.glob(f"{split}_*.bin")
+        if ".topk_" not in p.name
+    ]
+    max_idx = -1
+    prefix = f"{split}_"
+    for p in existing:
+        stem = p.stem
+        if stem.startswith(prefix):
+            tail = stem[len(prefix) :]
+            if tail.isdigit():
+                max_idx = max(max_idx, int(tail))
+    return max_idx + 1
 
 
 def pack_texts_to_shards(
@@ -315,8 +398,13 @@ def pack_texts_to_shards(
     max_tokens_per_shard: int = 4_000_000,
     eos_token_id: int | None = None,
     seed: int = 42,
+    append: bool = False,
 ) -> dict[str, int]:
-    """Encode documents into raw headerless train_*.bin / val_*.bin shards for PackedShardDataset."""
+    """Encode documents into raw headerless train_*.bin / val_*.bin shards for PackedShardDataset.
+
+    When `append=True`, preserves all existing shards (and companion `.topk_*.bin` caches) and
+    writes all new documents to the next `train_XXXX.bin` index.
+    """
     target_dir = Path(out_dir)
     target_dir.mkdir(parents=True, exist_ok=True)
     dtype: type[np.unsignedinteger[Any]] = np.uint16 if vocab_size <= 65535 else np.uint32
@@ -337,9 +425,15 @@ def pack_texts_to_shards(
     rng = random.Random(seed)
     rng.shuffle(docs)
 
-    n_val = max(1, int(len(docs) * val_fraction)) if len(docs) >= 2 else 0
-    val_docs = docs[:n_val]
-    train_docs = docs[n_val:]
+    if append:
+        val_docs: list[str] = []
+        train_docs = docs
+        train_start_idx = _next_shard_index(target_dir, "train")
+    else:
+        n_val = max(1, int(len(docs) * val_fraction)) if len(docs) >= 2 else 0
+        val_docs = docs[:n_val]
+        train_docs = docs[n_val:]
+        train_start_idx = 0
 
     train_ids: list[int] = []
     for doc in train_docs:
@@ -360,18 +454,33 @@ def pack_texts_to_shards(
             val_ids.append(eos_id)
 
     train_toks = _write_split_shards(
-        train_ids, target_dir, "train", dtype=dtype, max_tokens_per_shard=max_tokens_per_shard
+        train_ids,
+        target_dir,
+        "train",
+        dtype=dtype,
+        max_tokens_per_shard=max_tokens_per_shard,
+        start_idx=train_start_idx,
     )
     val_toks = _write_split_shards(
-        val_ids, target_dir, "val", dtype=dtype, max_tokens_per_shard=max_tokens_per_shard
+        val_ids,
+        target_dir,
+        "val",
+        dtype=dtype,
+        max_tokens_per_shard=max_tokens_per_shard,
+        start_idx=0,
     )
+    meta_path = target_dir / "meta.json"
+    prev_meta: dict[str, Any] = {}
+    if append and meta_path.is_file():
+        prev_meta = json.loads(meta_path.read_text(encoding="utf-8"))
+
     meta = {
-        "docs_train": len(train_docs),
-        "docs_val": len(val_docs),
-        "tokens_train": train_toks,
-        "tokens_val": val_toks,
+        "docs_train": int(prev_meta.get("docs_train", 0)) + len(train_docs),
+        "docs_val": int(prev_meta.get("docs_val", 0)) + len(val_docs),
+        "tokens_train": int(prev_meta.get("tokens_train", 0)) + train_toks,
+        "tokens_val": int(prev_meta.get("tokens_val", 0)) + val_toks,
         "vocab_size": vocab_size,
         "dtype": "uint16" if dtype is np.uint16 else "uint32",
     }
-    (target_dir / "meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
+    meta_path.write_text(json.dumps(meta, indent=2), encoding="utf-8")
     return meta

@@ -111,7 +111,7 @@ def _collect_human_anchor(
     return buckets
 
 
-def _collect_general_en_texts(n_docs: int, seed: int) -> list[str]:
+def _collect_general_en_texts(n_docs: int, seed: int, *, offset: int = 0) -> list[str]:
     import pyarrow.parquet as pq
 
     files = load_cached_public_tool_files()
@@ -124,9 +124,13 @@ def _collect_general_en_texts(n_docs: int, seed: int) -> list[str]:
     indices = list(range(len(texts)))
     random.Random(seed).shuffle(indices)
     out: list[str] = []
+    skipped = 0
     for idx in indices:
         body = str(texts[idx] or "").strip()
         if len(body) < 120:
+            continue
+        if skipped < offset:
+            skipped += 1
             continue
         title = str(titles[idx] or "").strip()
         out.append(f"# {title}\n{body}" if title else body)
@@ -144,6 +148,8 @@ def main() -> int:
     parser.add_argument("--human-samples-per-axis", type=int, default=1500)
     parser.add_argument("--no-human-anchor", action="store_true")
     parser.add_argument("--general-en-docs", type=int, default=0, help="Pack N SimpleWiki docs into general_en.")
+    parser.add_argument("--general-en-offset", type=int, default=0, help="Skip first N eligible SimpleWiki docs when appending.")
+    parser.add_argument("--append", action="store_true", help="Append new train_*.bin shards without overwriting existing shards.")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--val-fraction", type=float, default=0.05)
     parser.add_argument("--llama-target", type=str, default=None, help="Optional GGUF path or http:// URL.")
@@ -206,6 +212,7 @@ def main() -> int:
                 vocab_size=args.vocab_size,
                 val_fraction=args.val_fraction,
                 seed=args.seed + i,
+                append=args.append,
             )
             meta["sources"] = {"tier_a": len(tier_a), "human_anchor": len(human), "llama_synth": n_llama}
             manifest["axes"][axis] = meta
@@ -214,7 +221,9 @@ def main() -> int:
                 f"val={meta['tokens_val']:,} tok | src(A={len(tier_a)}, H={len(human)}, L={n_llama})"
             )
         if args.general_en_docs > 0:
-            gen_texts = _collect_general_en_texts(args.general_en_docs, args.seed + 999)
+            gen_texts = _collect_general_en_texts(
+                args.general_en_docs, args.seed + 999, offset=args.general_en_offset
+            )
             if gen_texts:
                 gen_meta = pack_texts_to_shards(
                     gen_texts,
@@ -223,6 +232,7 @@ def main() -> int:
                     vocab_size=args.vocab_size,
                     val_fraction=args.val_fraction,
                     seed=args.seed + 999,
+                    append=args.append,
                 )
                 manifest["axes"]["general_en"] = gen_meta
                 print(

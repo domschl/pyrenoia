@@ -106,8 +106,8 @@ Evaluate all three arms after WSD cooldown on the **locked unseen suites**:
 | **Stage 1.3** | **Execute Go/No-Go Arms A, B, C (`50M` @ `300M` tok):** Arm A (Control), Arm B v1 (diagnosed `11M`-pool overfit & decode/turn-grouping bugs), **Arm B v2** (`43.2M` + `20%` `edu-en` + lockstep), and **Arm C v2** (`Qwen/Qwen3-0.6B` top-32 KL distillation, `55.3M` Qwen-template pool). **Stage 1.3 Decision: GO.** Results & distillation lesson logged in Section 5 below. | **DONE** |
 | **Stage 1.4** | **U-Curve Loop-Cadence Ablation (`K=1 / K=3 / K=10`, `50M` @ `300M` tok):** Completed `K=1` (static), `K=3` (Arm B v2), and `K=10` (two-stage `val_loss`→probe sensor, `+5.5%` overhead). `K=10` broke `bindings` (`0% → 22.5%`) and set new highs on `DSL` (`72.5%`), tool syntax (`99.1–99.2%`), and OOD `SQuAD EM` (`12.0%`, `0` hal); diagnosed raw-loss entropy bias (`syntax_semantics → 0.372`) → cap per-axis weight in Stage 2. | **DONE** |
 | **Stage 1.5** | **Arm C v3 (Option B — Offline Top-16 Cached Logits from `pyrenoia-qwen3-4b-v1.1.0`):** Cached `55.29M` tokens in `2h10m` (`7,088 tok/s`), trained `50.35M` student at **`26.3k tok/s` / `6.52 GiB` VRAM** (`1.8×` faster than online `0.6B`!). **Shattered every record:** **`90.0%` DSL (`100%` syntax, `100%` bindings/pipelines/symbolic)**, **`99.6%` Gate 2 syntax**, **`79%` calc**, **`96.7%` abstain**, **`16.0%` OOD GSM8K (`99.5%` syntax)**, **`86.0%` OOD SQuAD Unans (`0` hal)**, **`17.9%` unseen probes (`26.2%` R2)**. | **DONE** |
-| **Stage 2** | **Scale Cognitive Core (`100M–150M`, `1B–2B` tok):** Combine Arm C v3's offline `4B` distillation + `K=10` cadence + **Marginal Learning Progress ($\Delta L_a$) + `[0.05, 0.20]` per-axis weight caps** controller + rebalanced `extract_1hop:epistemic` (`1.5:1`) + `<|notes|>` compaction. | **NEXT** |
-| **Stage 3** | **Live-Harness Integration & Release:** Validate full end-to-end cognitive core inside `src/pyrenoia/harness/` with `EmbeddingGemma 2` hybrid RAG and publish Epoch 3 findings. | `GATED ON 2` |
+| **Stage 2** | **Scale Cognitive Core Option 2B (`107.75M` tot / `88.10M` non-emb, `1.000B` tok):** Built `100.96M`-tok `data/epoch3_shards_qwen_100m`, cached top-16 `4B` logits (`3h57m`, `7,085 tok/s`), and trained with **`torch.compile=True`** (**`34,648 tok/s` avg, `5.25 GiB` peak VRAM, `8h09m` train+sensor**), `K=10` Marginal Learning Progress controller + `[0.05, 0.20]` caps. Achieved **`100.0%` tool syntax (`561/561` calls across DSL/Gate 2/GSM8K)**, **`0` hallucinated citations**, **`100%` Chat & Abstention**, **`85.6%` DSL**, and **new all-time high `22.6%` unseen probes (`31.0%` R7, `extract_1hop=58.3%`)**. Results & `~6×`-pass peak finding logged in Section 7 below. | **DONE** |
+| **Stage 3** | **Live-Harness Integration & Release:** Validate full end-to-end cognitive core inside `src/pyrenoia/harness/` with `EmbeddingGemma 2` hybrid RAG and publish Epoch 3 findings. | **NEXT** |
 
 ---
 
@@ -153,3 +153,25 @@ Evaluate all three arms after WSD cooldown on the **locked unseen suites**:
    - Training a neural RL/meta-network from scratch to tune $(w_t, \rho_t, K, \alpha_t)$ is sample-starved on `1×` GPU (only ~9 decisions per 90-min run; delayed non-stationary credit assignment).
    - **Tier A (Stage 2, single-run online):** Marginal Learning Progress ($\Delta L_a = L_a(t-1) - L_a(t)$) / multiplicative-weights update with `[0.05, 0.20]` per-axis caps — decays both *mastered* axes and *high-irreducible-entropy* axes while concentrating compute on fast-learning frontiers at zero extra GPU cost.
    - **Tier B (Stage 3 / Future Work, cross-run):** Persist structured round-by-round telemetry (`arm_summary.json` logs) so once 15–30+ runs accumulate, we can test low-dimensional **Bayesian optimization (GP/TPE)** over $(K, \rho, \alpha, w_{\max})$ or a **zero-shot in-context LLM meta-controller** at round boundaries.
+
+---
+
+## 7. Stage 2 Option 2B Results (`107.75M` total / `88.10M` non-emb · `1.000B` tok · RTX 4070 Ti)
+
+| Metric | Stage 1.3 **Arm A** (`50M`, static web) | Stage 1.5 **Arm C v3** (`50M`, `300M` offline `4B`) | **Stage 2 Option 2B** (`88.1M` non-emb, `1.0B` offline `4B`, `torch.compile`) |
+| :--- | :---: | :---: | :---: |
+| **Train Tok/s · Peak VRAM · Wall** | `56.5k` · `7.00G` · `1h39m` | `26.3k` · `6.52G` · `3h19m` | **`34.6k` · `5.25G` · `8h09m`** *(train+sensor)* |
+| **Tool Syntax (DSL / Gate 2 / GSM8K)** | `0%` / `0%` / `0%` | `100.0%` / `99.6%` / `99.5%` | **`100.0% / 100.0% / 100.0%` (`561/561`!)** |
+| **Hallucinated Cites (Gate 2 / SQuAD)** | `0` / `0` | `2` / `0` | **`0` / `0`** |
+| **Direct Chat Routing / Gate 2 Abstain** | `100%` / `0%` | `75%` / `96.7%` | **`100.0%` (`4/4`) / `100.0%` (`30/30`)** |
+| **`pyrenoia-DSL` (`160` tasks)** | `1.9%` | **`90.0%`** (`144/160`) | **`85.6%`** (`137/160`) |
+| `  bind / pipe / sym / log` | `0/0/7.5/0%` | **`100 / 100 / 100 / 60%`** | `92.5 / 100 / 100 / 50%` |
+| **Gate 2 `calc` / `Ret` / `Cite`** | `0%` / `0%` / `0%` | **`79.0%`** / `5.6%` / `14.4%` | `73.0%` / **`7.8%`** / **`16.7%`** |
+| **OOD `SQuAD v2` Cite / EM / Abstain** | `0 / 0 / 0%` | `8.0% / 0.0% /` **`86.0%`** | **`12.0%` / `4.0%`** / `82.0%` (`0` hal) |
+| **OOD `GSM8K` EM / Tool Syntax** | `6.0%` / `0%` | **`16.0%`** / `99.5%` | `4.0%` / **`100.0%`** (`165/165`) |
+| **Unseen Probes (`seed=9999`)** | `1.2%` | `17.9%` (`R2=26.2%`) | **`22.6%` (`R7=31.0%`!, `ext=58.3%`)** |
+
+### Key Stage 2 Findings
+1. **Perfect protocol discipline from scratch:** `88.1M` non-emb trained from scratch hit **`561/561` (`100.0%`) valid tool calls**, **`0` hallucinated citations** across Gate 2 & OOD `SQuAD v2`, **`100.0%` Chat**, **`100.0%` Abstention**, and **`31.0%` mid-run diagnostic probe accuracy** (`22.6%` unseen).
+2. **`~6×`-pass peak vs. `~10×`-pass overfit tail:** With `100.96M` unique tokens trained for `1.000B` tokens (`~10×` passes), **`val_loss` bottomed at Round 7 (`596M` tok, `val_loss=0.787`, `probe=31.0%`)**, stayed strong through Round 9 (`val_loss=0.795`), and rose to `1.411` (`train=0.433`) during cooldown. Future runs should either **cooldown around `5–6×` passes** or keep expanding unique token diversity ahead of `1.0B+` tokens.
+3. **`torch.compile` win:** Delivered **`+55%` sustained speedup** (`22.2k → 34.6k tok/s`) and **`-1.5 GiB` lower peak VRAM** (`6.75 → 5.25 GiB`) for the `107.75M` factorized student.

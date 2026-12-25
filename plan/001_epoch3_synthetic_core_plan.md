@@ -158,20 +158,19 @@ Evaluate all three arms after WSD cooldown on the **locked unseen suites**:
 
 ## 7. Stage 2 Option 2B Results (`107.75M` total / `88.10M` non-emb · `1.000B` tok · RTX 4070 Ti)
 
-| Metric | Stage 1.3 **Arm A** (`50M`, static web) | Stage 1.5 **Arm C v3** (`50M`, `300M` offline `4B`) | **Stage 2 Option 2B** (`88.1M` non-emb, `1.0B` offline `4B`, `torch.compile`) |
-| :--- | :---: | :---: | :---: |
-| **Train Tok/s · Peak VRAM · Wall** | `56.5k` · `7.00G` · `1h39m` | `26.3k` · `6.52G` · `3h19m` | **`34.6k` · `5.25G` · `8h09m`** *(train+sensor)* |
-| **Tool Syntax (DSL / Gate 2 / GSM8K)** | `0%` / `0%` / `0%` | `100.0%` / `99.6%` / `99.5%` | **`100.0% / 100.0% / 100.0%` (`561/561`!)** |
-| **Hallucinated Cites (Gate 2 / SQuAD)** | `0` / `0` | `2` / `0` | **`0` / `0`** |
-| **Direct Chat Routing / Gate 2 Abstain** | `100%` / `0%` | `75%` / `96.7%` | **`100.0%` (`4/4`) / `100.0%` (`30/30`)** |
-| **`pyrenoia-DSL` (`160` tasks)** | `1.9%` | **`90.0%`** (`144/160`) | **`85.6%`** (`137/160`) |
-| `  bind / pipe / sym / log` | `0/0/7.5/0%` | **`100 / 100 / 100 / 60%`** | `92.5 / 100 / 100 / 50%` |
-| **Gate 2 `calc` / `Ret` / `Cite`** | `0%` / `0%` / `0%` | **`79.0%`** / `5.6%` / `14.4%` | `73.0%` / **`7.8%`** / **`16.7%`** |
-| **OOD `SQuAD v2` Cite / EM / Abstain** | `0 / 0 / 0%` | `8.0% / 0.0% /` **`86.0%`** | **`12.0%` / `4.0%`** / `82.0%` (`0` hal) |
-| **OOD `GSM8K` EM / Tool Syntax** | `6.0%` / `0%` | **`16.0%`** / `99.5%` | `4.0%` / **`100.0%`** (`165/165`) |
-| **Unseen Probes (`seed=9999`)** | `1.2%` | `17.9%` (`R2=26.2%`) | **`22.6%` (`R7=31.0%`!, `ext=58.3%`)** |
+| Metric | Stage 1.3 **Arm A** (`50M`, static web) | Stage 1.5 **Arm C v3** (`50M`, `300M` off. `4B`) | **Stage 2 R7 Cooldown** (`88.1M`, `645M` tok, `val=0.811`) | **Stage 2 Full `1.0B`** (`88.1M`, `val=1.411`) |
+| :--- | :---: | :---: | :---: | :---: |
+| **Train Tok/s · Peak VRAM** | `56.5k` · `7.00G` | `26.3k` · `6.52G` | **`34.6k` · `5.26G`** | **`34.6k` · `5.25G`** |
+| **Tool Syntax (DSL / Gate 2 / GSM8K)** | `0%` / `0%` / `0%` | `100%` / `99.6%` / `99.5%` | **`100% / 100% / 100%` (`580/580`!)** | **`100% / 100% / 100%` (`561/561`!)** |
+| **Hallucinated Cites (Gate 2 / SQuAD)** | `0` / `0` | `2` / `0` | `1` / `1` | **`0` / `0`** |
+| **Direct Chat / Gate 2 Abstain** | `100%` / `0%` | `75%` / `96.7%` | **`100%` / `100%`** | **`100%` / `100%`** |
+| **`pyrenoia-DSL` (`160` tasks)** | `1.9%` | **`90.0%`** (`144/160`) | `77.5%` (`62.5/100/100/47.5%`) | **`85.6%`** (`92.5/100/100/50%`) |
+| **Gate 2 `calc` / `Ret` / `Cite`** | `0%` / `0%` / `0%` | **`79.0%`** / `5.6%` / `14.4%` | **`74.0%`** / `6.7%` / **`23.3%`** | `73.0%` / **`7.8%`** / `16.7%` |
+| **OOD `SQuAD v2` Cite / EM / Abstain** | `0 / 0 / 0%` | `8% / 0% /` **`86.0%`** | **`70.0%` / `28.0%`** / `6.0%` | `12.0% / 4.0% /` **`82.0%`** |
+| **OOD `GSM8K` EM / Tool Syntax** | `6.0%` / `0%` | **`16.0%`** / `99.5%` | `6.0%` / **`100.0%`** (`181/181`) | `4.0%` / **`100.0%`** (`165/165`) |
+| **Unseen Probes (`seed=9999`)** | `1.2%` | `17.9%` (`R2=26.2%`) | **`26.2%` (`ext=66.7%, mh=83.3%`!)** | `22.6%` (`R7=31.0%`) |
 
 ### Key Stage 2 Findings
-1. **Perfect protocol discipline from scratch:** `88.1M` non-emb trained from scratch hit **`561/561` (`100.0%`) valid tool calls**, **`0` hallucinated citations** across Gate 2 & OOD `SQuAD v2`, **`100.0%` Chat**, **`100.0%` Abstention**, and **`31.0%` mid-run diagnostic probe accuracy** (`22.6%` unseen).
-2. **`~6×`-pass peak vs. `~10×`-pass overfit tail:** With `100.96M` unique tokens trained for `1.000B` tokens (`~10×` passes), **`val_loss` bottomed at Round 7 (`596M` tok, `val_loss=0.787`, `probe=31.0%`)**, stayed strong through Round 9 (`val_loss=0.795`), and rose to `1.411` (`train=0.433`) during cooldown. Future runs should either **cooldown around `5–6×` passes** or keep expanding unique token diversity ahead of `1.0B+` tokens.
-3. **`torch.compile` win:** Delivered **`+55%` sustained speedup** (`22.2k → 34.6k tok/s`) and **`-1.5 GiB` lower peak VRAM** (`6.75 → 5.25 GiB`) for the `107.75M` factorized student.
+1. **Perfect protocol discipline from scratch:** Both `88.1M` checkpoints achieved **`100.0%` valid tool syntax across every single suite** (`580/580` for R7 Cooldown, `561/561` for Full `1.0B`), **`100.0%` Chat**, and **`100.0%` Gate 2 Abstention**.
+2. **`~6.4×`-pass R7 Cooldown unlocked reading comprehension:** Cooling down from Round 7 (`val_loss=0.811` vs. `1.411` at `1.0B`) jumped **OOD `SQuAD v2` target citation `12% → 70%` (`+58pp`, `1` hal)**, **Span EM `4% → 28%` (`7×`)**, and **unseen probes `22.6% → 26.2%` (`extract_1hop=66.7%`, `multihop=83.3%`)** — clearly showing the **answering-vs-abstaining Pareto swing** (`SQuAD Unans: 6%` vs `82%`).
+3. **`torch.compile` win:** Delivered **`+55%` sustained speedup** (`22.2k → 34.6k tok/s`) and **`-1.5 GiB` lower peak VRAM** (`6.75 → 5.26 GiB`) for the `107.75M` factorized student.

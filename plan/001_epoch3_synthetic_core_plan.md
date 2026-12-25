@@ -107,8 +107,8 @@ Evaluate all three arms after WSD cooldown on the **locked unseen suites**:
 | **Stage 1.4** | **U-Curve Loop-Cadence Ablation (`K=1 / K=3 / K=10`, `50M` @ `300M` tok):** Completed `K=1` (static), `K=3` (Arm B v2), and `K=10` (two-stage `val_loss`→probe sensor, `+5.5%` overhead). `K=10` broke `bindings` (`0% → 22.5%`) and set new highs on `DSL` (`72.5%`), tool syntax (`99.1–99.2%`), and OOD `SQuAD EM` (`12.0%`, `0` hal); diagnosed raw-loss entropy bias (`syntax_semantics → 0.372`) → cap per-axis weight in Stage 2. | **DONE** |
 | **Stage 1.5** | **Arm C v3 (Option B — Offline Top-16 Cached Logits from `pyrenoia-qwen3-4b-v1.1.0`):** Cached `55.29M` tokens in `2h10m` (`7,088 tok/s`), trained `50.35M` student at **`26.3k tok/s` / `6.52 GiB` VRAM** (`1.8×` faster than online `0.6B`!). **Shattered every record:** **`90.0%` DSL (`100%` syntax, `100%` bindings/pipelines/symbolic)**, **`99.6%` Gate 2 syntax**, **`79%` calc**, **`96.7%` abstain**, **`16.0%` OOD GSM8K (`99.5%` syntax)**, **`86.0%` OOD SQuAD Unans (`0` hal)**, **`17.9%` unseen probes (`26.2%` R2)**. | **DONE** |
 | **Stage 2** | **Scale Cognitive Core Option 2B (`107.75M` tot / `88.10M` non-emb, `1.000B` tok):** Built `100.96M`-tok `data/epoch3_shards_qwen_100m`, cached top-16 `4B` logits (`3h57m`, `7,085 tok/s`), and trained with **`torch.compile=True`** (**`34,648 tok/s` avg, `5.25 GiB` peak VRAM, `8h09m` train+sensor**), `K=10` Marginal Learning Progress controller + `[0.05, 0.20]` caps. Achieved **`100.0%` tool syntax (`561/561` calls across DSL/Gate 2/GSM8K)**, **`0` hallucinated citations**, **`100%` Chat & Abstention**, **`85.6%` DSL**, and **new all-time high `22.6%` unseen probes (`31.0%` R7, `extract_1hop=58.3%`)**. Results & `~6×`-pass peak finding logged in Section 7 below. | **DONE** |
-| **Stage 2.1** | **Data-Constrained Overfit Fix (`265.7M` unique pool → `1.000B` tok, `~3.8×` passes):** Hardlink-reused `100.96M` cached shards + appended `164.74M` brand-new unique tokens (richer `coreference`/`syntax_semantics` templates, disjoint `SimpleWiki` slice, `160` `llama-server`/axis), cached new top-16 `4B` logits (`6h27m`, `7,095 tok/s`), and launched `107.75M` tot / `88.10M` non-emb `torch.compile` run (`configs/stage2_1_100m_1b_250m_pool.yaml`, balanced `extract_1hop:epistemic = 0.13:0.11`, `K=10` Marginal Learning Progress + `[0.05, 0.20]` caps). | **IN PROGRESS** |
-| **Stage 3** | **Live-Harness Integration & Release:** Validate full end-to-end cognitive core inside `src/pyrenoia/harness/` with `EmbeddingGemma 2` hybrid RAG and publish Epoch 3 findings. | `GATED ON 2.1` |
+| **Stage 2.1** | **Data-Constrained Overfit Fix (`265.7M` unique pool → `1.000B` tok, `~3.8×` passes):** Hardlink-reused `100.96M` cached shards + appended `164.74M` new unique tokens, cached top-16 `4B` logits (`6h27m`), trained `88.10M` non-emb (`torch.compile`, **`34.6k tok/s`, `5.25 GiB`, `8h06m`**). **Overfitting eliminated:** cooldown `val_loss` **`1.411 → 0.780`**, **`100.0%` tool syntax (`564/564`)**, **`0` hallucinations**, **`89.4%` DSL (`100%` bind/pipe/sym)**, **`11.1%` Gate 2 ret**, **`58.3%` unseen `formal_logic` & `extract_1hop`**. | **DONE** |
+| **Stage 3** | **Live-Harness Integration & Release:** Validate full end-to-end cognitive core inside `src/pyrenoia/harness/` with `EmbeddingGemma 2` hybrid RAG and publish Epoch 3 findings. | **NEXT** |
 
 ---
 
@@ -159,19 +159,20 @@ Evaluate all three arms after WSD cooldown on the **locked unseen suites**:
 
 ## 7. Stage 2 Option 2B Results (`107.75M` total / `88.10M` non-emb · `1.000B` tok · RTX 4070 Ti)
 
-| Metric | Stage 1.3 **Arm A** (`50M`, static web) | Stage 1.5 **Arm C v3** (`50M`, `300M` off. `4B`) | **Stage 2 R7 Cooldown** (`88.1M`, `645M` tok, `val=0.811`) | **Stage 2 Full `1.0B`** (`88.1M`, `val=1.411`) |
+| Metric | Stage 1.5 **Arm C v3** (`50M`, `300M` off. `4B`) | **Stage 2.0 R7 Cooldown** (`88.1M`, `645M`, `val=0.811`) | **Stage 2.0 Full `1.0B`** (`101M` pool, `val=1.411`) | **Stage 2.1 Full `1.0B`** (`265.7M` pool, **`val=0.780`**) |
 | :--- | :---: | :---: | :---: | :---: |
-| **Train Tok/s · Peak VRAM** | `56.5k` · `7.00G` | `26.3k` · `6.52G` | **`34.6k` · `5.26G`** | **`34.6k` · `5.25G`** |
-| **Tool Syntax (DSL / Gate 2 / GSM8K)** | `0%` / `0%` / `0%` | `100%` / `99.6%` / `99.5%` | **`100% / 100% / 100%` (`580/580`!)** | **`100% / 100% / 100%` (`561/561`!)** |
-| **Hallucinated Cites (Gate 2 / SQuAD)** | `0` / `0` | `2` / `0` | `1` / `1` | **`0` / `0`** |
-| **Direct Chat / Gate 2 Abstain** | `100%` / `0%` | `75%` / `96.7%` | **`100%` / `100%`** | **`100%` / `100%`** |
-| **`pyrenoia-DSL` (`160` tasks)** | `1.9%` | **`90.0%`** (`144/160`) | `77.5%` (`62.5/100/100/47.5%`) | **`85.6%`** (`92.5/100/100/50%`) |
-| **Gate 2 `calc` / `Ret` / `Cite`** | `0%` / `0%` / `0%` | **`79.0%`** / `5.6%` / `14.4%` | **`74.0%`** / `6.7%` / **`23.3%`** | `73.0%` / **`7.8%`** / `16.7%` |
-| **OOD `SQuAD v2` Cite / EM / Abstain** | `0 / 0 / 0%` | `8% / 0% /` **`86.0%`** | **`70.0%` / `28.0%`** / `6.0%` | `12.0% / 4.0% /` **`82.0%`** |
-| **OOD `GSM8K` EM / Tool Syntax** | `6.0%` / `0%` | **`16.0%`** / `99.5%` | `6.0%` / **`100.0%`** (`181/181`) | `4.0%` / **`100.0%`** (`165/165`) |
-| **Unseen Probes (`seed=9999`)** | `1.2%` | `17.9%` (`R2=26.2%`) | **`26.2%` (`ext=66.7%, mh=83.3%`!)** | `22.6%` (`R7=31.0%`) |
+| **Train Tok/s · Peak VRAM** | `26.3k` · `6.52G` | `34.6k` · `5.26G` | `34.6k` · `5.25G` | **`34.6k` · `5.25G`** |
+| **Tool Syntax (DSL / Gate 2 / GSM8K)** | `100 / 99.6 / 99.5%` | **`100 / 100 / 100%`** (`580/580`) | **`100 / 100 / 100%`** (`561/561`) | **`100 / 100 / 100%`** (`564/564`) |
+| **Hallucinated Cites (Gate 2 / SQuAD)** | `2` / `0` | `1` / `1` | **`0` / `0`** | **`0` / `0`** |
+| **Direct Chat / Gate 2 Abstain** | `75%` / `96.7%` | **`100%` / `100%`** | **`100%` / `100%`** | **`100%` / `100%`** |
+| **`pyrenoia-DSL` (`160` tasks)** | **`90.0%`** (`144/160`) | `77.5%` (`62.5/100/100/47.5%`) | `85.6%` (`92.5/100/100/50%`) | **`89.4%`** (`100/100/100/57.5%`) |
+| **Gate 2 `calc` / `Ret` / `Cite`** | **`79.0%`** / `5.6%` / `14.4%` | `74.0%` / `6.7%` / **`23.3%`** | `73.0%` / `7.8%` / `16.7%` | `73.0%` / **`11.1%`** / `21.1%` |
+| **OOD `SQuAD v2` Cite / EM / Abstain** | `8% / 0% /` **`86.0%`** | **`70.0%` / `28.0%`** / `6.0%` | `12.0% / 4.0% /` `82.0%` | `16.0% / 6.0% /` `80.0%` (`0` hal) |
+| **OOD `GSM8K` EM / Tool Syntax** | **`16.0%`** / `99.5%` | `6.0%` / **`100.0%`** | `4.0%` / **`100.0%`** | `6.0%` / **`100.0%`** (`177/177`) |
+| **Unseen Probes (`seed=9999`)** | `17.9%` (`R2=26.2%`) | **`26.2%`** (`ext=66.7, mh=83.3%`) | `22.6%` (`log=16.7%`) | **`23.8%`** (`ext=58.3, log=58.3%`!) |
 
-### Key Stage 2 Findings
-1. **Perfect protocol discipline from scratch:** Both `88.1M` checkpoints achieved **`100.0%` valid tool syntax across every single suite** (`580/580` for R7 Cooldown, `561/561` for Full `1.0B`), **`100.0%` Chat**, and **`100.0%` Gate 2 Abstention**.
-2. **`~6.4×`-pass R7 Cooldown unlocked reading comprehension:** Cooling down from Round 7 (`val_loss=0.811` vs. `1.411` at `1.0B`) jumped **OOD `SQuAD v2` target citation `12% → 70%` (`+58pp`, `1` hal)**, **Span EM `4% → 28%` (`7×`)**, and **unseen probes `22.6% → 26.2%` (`extract_1hop=66.7%`, `multihop=83.3%`)** — clearly showing the **answering-vs-abstaining Pareto swing** (`SQuAD Unans: 6%` vs `82%`).
-3. **`torch.compile` win:** Delivered **`+55%` sustained speedup** (`22.2k → 34.6k tok/s`) and **`-1.5 GiB` lower peak VRAM** (`6.75 → 5.26 GiB`) for the `107.75M` factorized student.
+### Key Stage 2 / 2.1 Findings
+1. **Overfitting completely eliminated by expanding to `265.7M` unique tokens (`~3.8×` passes):** Cooldown `val_loss` dropped **`1.411 → 0.780` (`-0.631`)**, lifting `pyrenoia-DSL` **`85.6% → 89.4%`** (`100%` bindings/pipelines/symbolic), Gate 2 Retrieval **`7.8% → 11.1%`**, and unseen `formal_logic` **`16.7% → 58.3%` (`+41.6pp`)**.
+2. **Perfect protocol discipline from scratch:** All three `88.1M` checkpoints achieved **`100.0%` valid tool syntax across every suite** (`564/564` for 2.1, `561/561` for 2.0, `580/580` for R7), **`100.0%` Chat**, **`100.0%` Gate 2 Abstention**, and **`0` hallucinated citations** on 2.0 & 2.1.
+3. **Answering-vs-Abstaining Pareto boundary:** Even at `val_loss=0.780`, the `4B`-distilled `88.1M` student leans strongly conservative (`SQuAD v2` Unans **`80.0%`**, Ans EM `6.0%`), whereas the R7 Cooldown checkpoint sits on the answering side (`SQuAD v2` Cite **`70.0%`**, EM **`28.0%`**, Unans `6.0%`).
+4. **`torch.compile` win:** Delivered **`+55%` sustained speedup** (`22.2k → 34.6k tok/s`) and **`-1.5 GiB` lower peak VRAM** (`6.75 → 5.25 GiB`).

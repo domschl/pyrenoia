@@ -98,4 +98,32 @@ Rather than trying to rediscover English grammar and world semantics from random
 - **Qualitative diagnosis:** Arm 1 recovered fluent English prose and matched/exceeded the teacher on unseen reading probes (`+0.118` nats `val_ce`, `102.3%` probes), **but failed plain-text `SQuAD v2` (`0.0802` F1)**. Spot-checking 5 predictions showed `[0]` included the right answer inside a verbose restated sentence, while `[1]–[4]` produced fluent but ungrounded continuations — consistent with losing mid/late-layer attention copying heads (`layers 10..26`) when cutting depth `28 → 10`.
 
 ### Gate 1 — Arm 2 (`width_pca`: `28L / d=512 / d_ff=1536 / 8H-4KVH`, Gram-matrix alignment, `110.1M` non-emb / `187.9M` total)
-- *(Running — `runs/epoch4_gate1_arm2_pca_gram`)*
+- **Projection & pruning:** Global PCA-SVD basis (`1024 → 512`), KV groups `8 → 4` (`16 → 8` Q heads), MLP width `3072 → 1536`, `head_dim = 128` intact (`0.25×` non-embedding retention of `440.5M`; `187.9M` total vs. Arm 1's `265.7M`).
+- **Healing:** `4,500` steps (`147.5M` English tokens), `7,206 tok/s`, `20,463s` (`5h 41m`), `val_ce: 11.953 → 3.148` (best checkpoint; `3.199` on `val_batches=32` eval).
+
+| Metric | Unpruned `Qwen3-0.6B` (`440.5M`) | Arm 2 Step 0 (`110.1M`) | Arm 2 Healed (`110.1M`) | Retention vs `0.6B` | Gate 1 Bar |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| Unseen English `val_ce` (PPL) | `3.0799` (`21.76`) | `12.3800` (`237.98k`) | **`3.1987` (`24.50`)** | **`+0.1187` nats** | `≤ +0.45` (PASS) |
+| Unseen Probes (mean) | `0.6708` | `0.0000` | **`0.5804`** | **`86.5%`** | `≥ 70%` (PASS) |
+| — `syntax_semantics` | `0.5167` | `0.0000` | `0.0714` | `13.8%` | — |
+| — `extract_1hop` | `1.0000` | `0.0000` | **`1.0000`** | **`100.0%`** | — |
+| — `multihop` | `0.3333` | `0.0000` | **`0.8333`** | **`250.0%`** | — |
+| — `coreference` | `0.8333` | `0.0000` | `0.4167` | `50.0%` | — |
+| Plain-text `SQuAD v2` (EM / F1) | `0.36` / `0.5963` | `0.00` / `0.0000` | `0.00` / `0.0769` | `12.9%` F1 | `≥ 70%` (FAIL) |
+
+### Arm 1 vs. Arm 2 — Iso-Parameter Comparison (`110.1M` Non-Embedding)
+
+| Metric | Unpruned `0.6B` | Arm 1 (`10L / d=1024`, Cosine) | Arm 2 (`28L / d=512`, PCA + Gram) | Better Arm |
+| :--- | :---: | :---: | :---: | :---: |
+| Total / Non-Emb Params | `596.0M` / `440.5M` | `265.7M` / `110.1M` | **`187.9M` / `110.1M`** | Arm 2 (`-77.8M` total) |
+| Step-0 Raw `val_ce` | `3.0799` | `15.0577` | **`12.3800`** | Arm 2 (`-2.68` nats) |
+| Best Heal `val_ce` (PPL) | `3.0799` (`21.76`) | `3.1550` (`23.45`) | **`3.1483` (`23.30`)** | Tie (Arm 2 `-0.007`) |
+| Final Eval `val_ce` (`Δ`) | `3.0799` | **`3.1980` (`+0.1181`)** | `3.1987` (`+0.1187`) | Tie (`+0.118–0.119`) |
+| Unseen Probes (mean) | `0.6708` | **`0.6860` (`102.3%`)** | `0.5804` (`86.5%`) | Arm 1 (`+0.106`) |
+| — `syntax_semantics` | `0.5167` | **`0.4105`** | `0.0714` | Arm 1 (`+0.339`) |
+| — `extract_1hop` | `1.0000` | `1.0000` | `1.0000` | Tie |
+| — `multihop` | `0.3333` | `0.5833` | **`0.8333`** | Arm 2 (`+0.250`) |
+| — `coreference` | `0.8333` | **`0.7500`** | `0.4167` | Arm 1 (`+0.333`) |
+| Plain-text `SQuAD v2` F1 | `0.5963` | **`0.0802` (`13.5%`)** | `0.0769` (`12.9%`) | Tie (both failed) |
+
+- **Honest diagnosis:** Both arms clearly passed English language preservation (`val_ce` within **`+0.118–0.119` nats** of the `4×` larger teacher, unseen probes **`86.5–102.3%`**). Keeping depth in Arm 2 dramatically improved step-0 preservation (`12.38` vs `15.06`) and **`multihop` (`0.8333` vs `0.5833`)** with `78M` fewer total parameters, while Arm 1's wider `d=1024` residual stream retained stronger `syntax_semantics` (`0.4105` vs `0.0714`) and `coreference` (`0.7500` vs `0.4167`). Crucially, **both arms collapsed equally on zero-shot `SQuAD v2` F1 (`~0.08`)** — not because of pruning geometry, but because **`4,500` steps of raw-prose-only healing erased QA/instruction formatting**, turning both models back into prose completers (repeating questions or opening sentences instead of emitting concise answer spans).

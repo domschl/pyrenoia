@@ -15,12 +15,19 @@ Instead of trying to memorize encyclopedias in tiny weights, Epoch 3 targets pur
 3. **Mixed-Provenance Synthetic & Distillation Engine:** Tier A CPU procedural generators ([`src/pyrenoia/synthetic/`](src/pyrenoia/synthetic/)), Tier B/C seeded `llama-server` teacher synthesis (`src/pyrenoia/hf/llama_server.py`), vetted human anchor data, and online KL logit distillation.
 4. **Locked Audit Harness & Curriculum Firewall:** Strict separation between rotatable diagnostic probes (7 cognitive axes) and locked holdout evaluations (`eval_gate2.py`, `eval_dsl.py`, `eval_ood.py`, `eval_real_research.py`, `eval_client_robustness.py`).
 
-## Active Plan
+## Active Plan & Epoch 3 Highlights
 
-- **[Plan 001 — Epoch 3: From-Scratch Minimal Cognitive Core (`plan/001_epoch3_synthetic_core_plan.md`)](plan/001_epoch3_synthetic_core_plan.md)** *(Active)*:
-  - Mixed-provenance 3-tier synthetic + distillation architecture.
-  - WSD-plateau adaptive curriculum (`60%` cumulative replay + `40%` weakness-targeted generation).
-  - **Stage 1 Go/No-Go Micro-Experiment** (`~50M` non-embedding params, `300M` tokens): Control vs. Mixed-Provenance Adaptive Synthetic vs. Online Logit Distillation.
+- **[Plan 001 — Epoch 3: From-Scratch Minimal Cognitive Core (`plan/001_epoch3_synthetic_core_plan.md`)](plan/001_epoch3_synthetic_core_plan.md)** *(Completed)*:
+  - Mixed-provenance 3-tier synthetic + vetted human anchor + **offline top-16 logit distillation** from protocol-aligned `pyrenoia-qwen3-4b-v1.1.0`.
+  - `K = 10` WSD-plateau adaptive curriculum with **Marginal Learning Progress ($\Delta L_a$)** and **`[0.05, 0.20]`** per-axis weight caps (`torch.compile`: **`34.6k tok/s`**, **`5.25 GiB`** peak VRAM on `1×` RTX 4070 Ti).
+
+| Run (`1×` RTX 4070 Ti) | Non-Emb / Tok | Tool Syntax | `pyrenoia-DSL` | Gate 2 Abst. | OOD `SQuAD v2` Cite / EM / Abst. | OOD `GSM8K` | Unseen Probes | Live Wiki `R@3` / Abst. |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Arm A (Control, static web)** | `50.3M` / `300M` | `0.0%` | `1.9%` | `0.0%` | `0 / 0 / 0%` | `6.0%` | `1.2%` | — |
+| **Arm B v2 (`16k`, `K=3`)** | `50.3M` / `300M` | `93.7–99.3%` | `65.6%` | `90.0%` | `50 / 10 / 22%` | `10.0%` | `9.5%` | — |
+| **Arm C v3 (Offline `4B`, `K=3`)** | `50.3M` / `300M` | `99.5–100%` | **`90.0%`** | `96.7%` | `8 / 0 /` **`86%`** | **`16.0%`** | `17.9%` | — |
+| **Stage 2.0 R7 Cooldown** | `88.1M` / `645M` | **`100.0%`** | `77.5%` | **`100.0%`** | **`70 / 28`** / `6%` | `6.0%` | **`26.2%`** | `65.0%` / `0.0%` |
+| **Stage 2.1 (`265.7M` pool)** | `88.1M` / `1.0B` | **`100.0%`** | **`89.4%`** | **`100.0%`** | `16 / 6 /` **`80%`** | `6.0%` | `23.8%` | **`80.0%` / `75.0%`** |
 
 ## Setup & Verification
 

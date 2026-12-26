@@ -108,7 +108,7 @@ Evaluate all three arms after WSD cooldown on the **locked unseen suites**:
 | **Stage 1.5** | **Arm C v3 (Option B — Offline Top-16 Cached Logits from `pyrenoia-qwen3-4b-v1.1.0`):** Cached `55.29M` tokens in `2h10m` (`7,088 tok/s`), trained `50.35M` student at **`26.3k tok/s` / `6.52 GiB` VRAM** (`1.8×` faster than online `0.6B`!). **Shattered every record:** **`90.0%` DSL (`100%` syntax, `100%` bindings/pipelines/symbolic)**, **`99.6%` Gate 2 syntax**, **`79%` calc**, **`96.7%` abstain**, **`16.0%` OOD GSM8K (`99.5%` syntax)**, **`86.0%` OOD SQuAD Unans (`0` hal)**, **`17.9%` unseen probes (`26.2%` R2)**. | **DONE** |
 | **Stage 2** | **Scale Cognitive Core Option 2B (`107.75M` tot / `88.10M` non-emb, `1.000B` tok):** Built `100.96M`-tok `data/epoch3_shards_qwen_100m`, cached top-16 `4B` logits (`3h57m`, `7,085 tok/s`), and trained with **`torch.compile=True`** (**`34,648 tok/s` avg, `5.25 GiB` peak VRAM, `8h09m` train+sensor**), `K=10` Marginal Learning Progress controller + `[0.05, 0.20]` caps. Achieved **`100.0%` tool syntax (`561/561` calls across DSL/Gate 2/GSM8K)**, **`0` hallucinated citations**, **`100%` Chat & Abstention**, **`85.6%` DSL**, and **new all-time high `22.6%` unseen probes (`31.0%` R7, `extract_1hop=58.3%`)**. Results & `~6×`-pass peak finding logged in Section 7 below. | **DONE** |
 | **Stage 2.1** | **Data-Constrained Overfit Fix (`265.7M` unique pool → `1.000B` tok, `~3.8×` passes):** Hardlink-reused `100.96M` cached shards + appended `164.74M` new unique tokens, cached top-16 `4B` logits (`6h27m`), trained `88.10M` non-emb (`torch.compile`, **`34.6k tok/s`, `5.25 GiB`, `8h06m`**). **Overfitting eliminated:** cooldown `val_loss` **`1.411 → 0.780`**, **`100.0%` tool syntax (`564/564`)**, **`0` hallucinations**, **`89.4%` DSL (`100%` bind/pipe/sym)**, **`11.1%` Gate 2 ret**, **`58.3%` unseen `formal_logic` & `extract_1hop`**. | **DONE** |
-| **Stage 3** | **Live-Harness Integration & Release:** Validate full end-to-end cognitive core inside `src/pyrenoia/harness/` with `EmbeddingGemma 2` hybrid RAG and publish Epoch 3 findings. | **NEXT** |
+| **Stage 3** | **Live-Harness Integration & Release:** Completed `eval_real_research.py` (`40` live tasks over `209k` Simple Wikipedia hybrid KB with `EmbeddingGemma 2`) on Stage 2.1 & R7 Cooldown (**`100.0%` syntax**, **`96.6%` query cleanliness**, **`80.0%` `R@3`**, **`75.0%` abstention** on Stage 2.1). Complete Epoch 3 findings & honest verdict logged in Section 8 below. | **DONE** |
 
 ---
 
@@ -176,3 +176,26 @@ Evaluate all three arms after WSD cooldown on the **locked unseen suites**:
 2. **Perfect protocol discipline from scratch:** All three `88.1M` checkpoints achieved **`100.0%` valid tool syntax across every suite** (`564/564` for 2.1, `561/561` for 2.0, `580/580` for R7), **`100.0%` Chat**, **`100.0%` Gate 2 Abstention**, and **`0` hallucinated citations** on 2.0 & 2.1.
 3. **Answering-vs-Abstaining Pareto boundary:** Even at `val_loss=0.780`, the `4B`-distilled `88.1M` student leans strongly conservative (`SQuAD v2` Unans **`80.0%`**, Ans EM `6.0%`), whereas the R7 Cooldown checkpoint sits on the answering side (`SQuAD v2` Cite **`70.0%`**, EM **`28.0%`**, Unans `6.0%`).
 4. **`torch.compile` win:** Delivered **`+55%` sustained speedup** (`22.2k → 34.6k tok/s`) and **`-1.5 GiB` lower peak VRAM** (`6.75 → 5.25 GiB`).
+
+---
+
+## 8. Stage 3 Live-Harness `209k` Wikipedia Research Results & Epoch 3 Verdict
+
+Evaluated via `scripts/eval_real_research.py` (`40` non-templated live tasks, `EmbeddingGemma 2` `256d` MRL + SQLite FTS5 BM25 hybrid index over `209k` Simple Wikipedia leads):
+
+| Metric | **Stage 2.1 Full `1.0B`** (`88.1M`, `265.7M` pool, `val=0.780`) | **Stage 2.0 R7 Cooldown** (`88.1M`, `645M`, `val=0.811`) | Epoch 1 Ref (`201M`, `13.5B` tok, `v1.0.0`) |
+| :--- | :---: | :---: | :---: |
+| **Tool Syntax Validity** | **`100.0%`** (`38/38`) | **`100.0%`** (`46/46`) | `100.0%` (`63/63`) |
+| **Search Query Cleanliness** | **`96.6%`** (`28/29`) | `89.3%` (`25/28`) | `97.1%` (`33/34`) |
+| **Live Wikipedia `R@3` Hit** | **`80.0%`** (`16/20`) | `65.0%` (`13/20`) | `95.0%` (`19/20`) |
+| **Wiki 1-Hop Grounded Acc** | `0.0%` (`0/12`) | **`8.3%`** (`1/12`) | `58.3%` (`7/12`) |
+| **Wiki Multi-Hop + `calc` Acc** | `0.0%` (`0/8`) | `0.0%` (`0/8`) | `62.5%` (`5/8`) |
+| **Wiki Valid Citation Rate (Halluc)** | `0.0%` (`3` hal) | **`65.0%`** (`6` hal) | `100.0%` (`0` hal) |
+| **Word Math (`calc`) Acc** | **`12.5%`** (`1/8`) | `0.0%` (`0/8`) | `62.5%` (`5/8`) |
+| **Anti-Fantasy Abstention** | **`75.0%`** (`6/8`) | `0.0%` (`0/8`) | `25.0%` (`2/8`) |
+| **Direct Conceptual Chat** | **`50.0%`** (`2/4`) | `25.0%` (`1/4`) | `0.0%` (`0/4`) |
+
+### Honest Epoch 3 Verdict
+1. **What Epoch 3 conclusively proved:** On a single `12 GB` GPU (`~1B` tokens = **`13.5×` less compute** than Epoch 1's `13.5B` tokens), **mixed-provenance data + format lockstep + protocol-aligned offline `4B` distillation** achieves **perfect tool-harness mechanics from scratch**: **`100.0%` tool syntax** across every suite (`DSL`, `Gate 2`, `GSM8K`, and live `209k` Wikipedia), **`96.6%` clean search queries**, **`80.0%` live `R@3`**, **`89.4–90.0%` `pyrenoia-DSL`** (`100%` bindings/pipelines/symbolic), **`75–100%` abstention**, **`50%` direct conceptual chat**, and **`58.3%` unseen formal logic / 1-hop probes** — with **`torch.compile` delivering `34.6k tok/s` in `5.25 GiB` VRAM**.
+2. **Where the `1.0B`-token / `88.1M` ceiling still sits:** End-to-end free-prose **reading synthesis** over unseen `209k` Wikipedia passages (Wiki 1-hop `0–8.3%`, multi-hop+`calc` `0%`, `SQuAD v2` Ans EM `6–28%`) still trails Epoch 1 (`13.5B` tokens) and Epoch 2 (`Qwen3-4B` fine-tune in [`v1.1.0`](https://github.com/domschl/pyrenoia/releases/tag/v1.1.0)). The model **already knows *how* to search, call tools, execute DSL, route chat, and abstain**, but `1.0B` tokens with `88.1M` non-emb weights is still below the fluent open-domain synthesis floor.
+3. **Clear path forward (if continuing Epoch 3):** Either add **live multi-turn `209k` Wikipedia synthesis trajectories** (using `pyrenoia-qwen3-4b-v1.1.0` + cached `4B` logits) and scale tokens (`3B–5B` tokens with proportional pool expansion), or use **Epoch 2 (`v1.1.0`)** as the practical production cognitive core while retaining Epoch 3's **Marginal Learning Progress + offline top-`k` distillation** stack as a reusable research platform.

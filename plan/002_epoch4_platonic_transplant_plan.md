@@ -29,18 +29,23 @@ Rather than trying to rediscover English grammar and world semantics from random
 2. **Importance Calibration (`64` English prose batches):**
    - **Depth (layer) importance:** Block Influence `1 - mean(cos(h_in, h_out))` per transformer layer. Layers with lowest change contribute least to representation transport.
    - **Width (MLP intermediate) importance:** Mean L2 norm of `mlp.down_proj` inputs across calibration tokens (captures activation magnitude per SwiGLU channel).
-3. **Structured Pruning (`28L / d_ff=3072 → 10L / d_ff=1536`):**
-   - Always keep layer `0` and layer `27`, plus the top `8` middle layers by Block Influence.
-   - Slice `gate_proj` / `up_proj` output rows and `down_proj` input columns to the top `1536` channels per kept layer.
-   - Keep `embed_tokens` / `lm_head` (`151,936 × 1024`, tied) untouched to preserve the full vocabulary and embedding geometry.
-   - Update `config.num_hidden_layers`, `config.intermediate_size`, and re-index `self_attn.layer_idx`.
-   - Resulting size: **`~110M` non-embedding / `~266M` total parameters**.
+3. **Two Iso-Parameter Pruning Arms (`110.1M` Non-Embedding):**
+   - **Arm 1 — Shallow-Wide (`depth_mlp`: `10L / d=1024 / d_ff=1536`, cosine alignment):**
+     - Always keep layer `0` and layer `27`, plus the top `8` middle layers by Block Influence.
+     - Slice `gate_proj` / `up_proj` output rows and `down_proj` input columns to the top `1536` channels per kept layer.
+     - Keep `embed_tokens` / `lm_head` (`151,936 × 1024`, tied) untouched.
+     - Resulting size: **`110.1M` non-embedding / `265.7M` total parameters**.
+   - **Arm 2 — Deep-Thin (`width_pca`: `28L / d=512 / d_ff=1536 / 8H-4KVH`, PCA-SVD projection + Gram-matrix alignment):**
+     - Keep all **`28` layers** and `head_dim = 128` (RoPE, `q_norm`, `k_norm` intact).
+     - Project residual stream, `embed_tokens`, and all linear layers into the top `512` global PCA directions `U ∈ R^{1024 × 512}` (folding `RMSNorm` scales `γ` into following projections), prune KV head groups `8 → 4` (`16 → 8` Q heads), and prune MLP width `3072 → 1536`.
+     - Replace direct `cos(h_S, h_T)` with dimension-invariant **Gram-matrix relational MSE** between normalized token-to-token similarity matrices `S_S = ĥ_S ĥ_Sᵀ` and `S_T = ĥ_T ĥ_Tᵀ`.
+     - Resulting size: **`110.1M` non-embedding / `187.9M` total parameters** (embeddings shrink `2×`).
 4. **Healing Data (`~150M` train / `~4M` val tokens):**
    - Clean English prose tokenized with `Qwen/Qwen3-0.6B` into `uint32` shards (`data/epoch4_english_qwen/`), drawn from cached `FineWeb-Edu` (`sample/10BT`) and `SimpleWiki` (`20231101.simple`).
    - Zero tool tags, zero DSL, zero synthetic templates.
 5. **Healing Objective (Online from Frozen Unpruned `Qwen/Qwen3-0.6B`):**
    $$\mathcal{L} = (1 - \alpha_{\text{KL}})\,\mathcal{L}_{\text{CE}} + \alpha_{\text{KL}}\,T^2\,\mathcal{L}_{\text{KL}}^{\text{top-}k}(z_S / T, z_T / T) + \lambda_{\text{hid}}\,\bigl(1 - \cos(h_S, h_T)\bigr)$$
-   - Defaults: `seq_len=1024`, `mb=2`, `ga=16` (`32,768` tok/step), `total_steps=4500` (`~147M` tokens), `warmup_steps=150`, `cooldown_steps=900` (WSD schedule, `peak_lr=2e-4`), `alpha_kl=0.5`, `lambda_hid=0.2`, `temperature=2.0`, `top_k=32`, gradient checkpointing enabled, `bf16` autocast.
+   - Defaults: `seq_len=1024`, `mb=1`, `ga=32` (`32,768` tok/step), `total_steps=4500` (`~147M` tokens), `warmup_steps=150`, `cooldown_steps=900` (WSD schedule, `peak_lr=2e-4`), `alpha_kl=0.5`, `lambda_hid=0.2`, `temperature=2.0`, `top_k=32`, gradient checkpointing enabled, `bf16` autocast.
 6. **Three-Way Evaluation (`src/pyrenoia/transplant/eval_english.py`):**
    - **Baseline:** Unpruned `Qwen/Qwen3-0.6B`
    - **Step 0:** Raw pruned `10L / 1536` (before healing)

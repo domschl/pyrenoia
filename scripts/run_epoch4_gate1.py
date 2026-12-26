@@ -17,9 +17,11 @@ from pyrenoia.train.data import PackedShardDataset
 from pyrenoia.transplant import (
     HealConfig,
     compute_layer_and_mlp_importance,
+    compute_pca_and_width_importance,
     evaluate_english_gate1,
     heal_transplanted_model,
     prune_qwen3_model,
+    prune_qwen3_width_pca,
 )
 
 
@@ -34,13 +36,18 @@ def main() -> int:
     parser.add_argument("--teacher-model", type=str, default="Qwen/Qwen3-0.6B")
     parser.add_argument("--shard-dir", type=Path, default=Path("data/epoch4_english_qwen"))
     parser.add_argument("--output-dir", type=Path, default=Path("runs/epoch4_gate1"))
+    parser.add_argument("--prune-mode", choices=["depth_mlp", "width_pca"], default="depth_mlp")
     parser.add_argument("--target-layers", type=int, default=10)
+    parser.add_argument("--target-hidden", type=int, default=512)
+    parser.add_argument("--target-q-heads", type=int, default=8)
+    parser.add_argument("--target-kv-heads", type=int, default=4)
     parser.add_argument("--target-intermediate", type=int, default=1536)
+    parser.add_argument("--hid-loss-mode", choices=["cosine", "gram"], default="cosine")
     parser.add_argument("--calib-batches", type=int, default=64)
     parser.add_argument("--calib-seq-len", type=int, default=512)
     parser.add_argument("--seq-len", type=int, default=1024)
-    parser.add_argument("--micro-batch-size", type=int, default=2)
-    parser.add_argument("--grad-accum-steps", type=int, default=16)
+    parser.add_argument("--micro-batch-size", type=int, default=1)
+    parser.add_argument("--grad-accum-steps", type=int, default=32)
     parser.add_argument("--total-steps", type=int, default=4500)
     parser.add_argument("--warmup-steps", type=int, default=150)
     parser.add_argument("--cooldown-steps", type=int, default=900)
@@ -91,15 +98,30 @@ def main() -> int:
         train_ds.sample_sequences(1, args.calib_seq_len, rng)[:, :-1]
         for _ in range(args.calib_batches)
     ]
-    layer_scores, mlp_scores = compute_layer_and_mlp_importance(model, calib_batches, device)
-    pruned_model, prune_report = prune_qwen3_model(
-        model,
-        target_layers=args.target_layers,
-        target_intermediate=args.target_intermediate,
-        layer_scores=layer_scores,
-        mlp_scores=mlp_scores,
-        keep_first_last=True,
-    )
+    if args.prune_mode == "depth_mlp":
+        layer_scores, mlp_scores = compute_layer_and_mlp_importance(model, calib_batches, device)
+        pruned_model, prune_report = prune_qwen3_model(
+            model,
+            target_layers=args.target_layers,
+            target_intermediate=args.target_intermediate,
+            layer_scores=layer_scores,
+            mlp_scores=mlp_scores,
+            keep_first_last=True,
+        )
+    else:
+        pca_basis, kv_group_scores, mlp_scores = compute_pca_and_width_importance(
+            model, calib_batches, device
+        )
+        pruned_model, prune_report = prune_qwen3_width_pca(
+            model,
+            target_hidden=args.target_hidden,
+            target_intermediate=args.target_intermediate,
+            target_q_heads=args.target_q_heads,
+            target_kv_heads=args.target_kv_heads,
+            pca_basis=pca_basis,
+            kv_group_scores=kv_group_scores,
+            mlp_scores=mlp_scores,
+        )
     pruned_dir.mkdir(parents=True, exist_ok=True)
     pruned_model.save_pretrained(pruned_dir)
     tokenizer.save_pretrained(pruned_dir)
@@ -144,6 +166,7 @@ def main() -> int:
         cooldown_steps=args.cooldown_steps,
         alpha_kl=args.alpha_kl,
         lambda_hid=args.lambda_hid,
+        hid_loss_mode=args.hid_loss_mode,
         temperature=args.temperature,
         top_k=args.top_k,
         seed=args.seed,

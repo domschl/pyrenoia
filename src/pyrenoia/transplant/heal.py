@@ -7,7 +7,7 @@ import math
 import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 import torch
@@ -27,8 +27,8 @@ class HealConfig:
     shard_dir: str = "data/epoch4_english_qwen"
     output_dir: str = "runs/epoch4_gate1_heal"
     seq_len: int = 1024
-    micro_batch_size: int = 2
-    grad_accum_steps: int = 16
+    micro_batch_size: int = 1
+    grad_accum_steps: int = 32
     peak_lr: float = 2e-4
     min_lr_ratio: float = 0.05
     weight_decay: float = 0.05
@@ -38,6 +38,7 @@ class HealConfig:
     cooldown_steps: int = 900
     alpha_kl: float = 0.5
     lambda_hid: float = 0.2
+    hid_loss_mode: Literal["cosine", "gram"] = "cosine"
     temperature: float = 2.0
     top_k: int = 32
     gradient_checkpointing: bool = True
@@ -48,6 +49,53 @@ class HealConfig:
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
+
+
+def _compute_heal_loss_from_topk(
+    student_logits: torch.Tensor,
+    student_hidden: torch.Tensor,
+    teacher_top_probs: torch.Tensor,
+    teacher_top_idx: torch.Tensor,
+    teacher_hidden: torch.Tensor,
+    targets: torch.Tensor,
+    *,
+    alpha_kl: float,
+    lambda_hid: float,
+    temperature: float,
+    hid_loss_mode: str = "cosine",
+) -> tuple[torch.Tensor, float, float, float]:
+    """Compute combined CE + sparse top-k KL (from cached teacher top-k) + hidden alignment loss."""
+    vocab_size = student_logits.shape[-1]
+    ce_loss = F.cross_entropy(
+        student_logits.float().reshape(-1, vocab_size),
+        targets.reshape(-1),
+    )
+
+    s_vals = torch.gather(student_logits.float(), dim=-1, index=teacher_top_idx)
+    s_log_probs = F.log_softmax(s_vals / temperature, dim=-1)
+    kl_loss = F.kl_div(s_log_probs, teacher_top_probs, reduction="none").sum(dim=-1).mean() * (
+        temperature * temperature
+    )
+
+    if hid_loss_mode == "gram":
+        s_hat = F.normalize(student_hidden.float(), dim=-1)
+        t_hat = F.normalize(teacher_hidden.float(), dim=-1)
+        g_s = torch.bmm(s_hat, s_hat.transpose(1, 2))
+        g_t = torch.bmm(t_hat, t_hat.transpose(1, 2))
+        hid_loss = F.mse_loss(g_s, g_t)
+    elif hid_loss_mode == "cosine":
+        cos = F.cosine_similarity(student_hidden.float(), teacher_hidden.float(), dim=-1)
+        hid_loss = (1.0 - cos).mean()
+    else:
+        raise ValueError(f"Unknown hid_loss_mode: {hid_loss_mode!r}")
+
+    total = (1.0 - alpha_kl) * ce_loss + alpha_kl * kl_loss + lambda_hid * hid_loss
+    return (
+        total,
+        float(ce_loss.detach().item()),
+        float(kl_loss.detach().item()),
+        float(hid_loss.detach().item()),
+    )
 
 
 def _compute_heal_loss(
@@ -61,33 +109,24 @@ def _compute_heal_loss(
     lambda_hid: float,
     temperature: float,
     top_k: int,
+    hid_loss_mode: str = "cosine",
 ) -> tuple[torch.Tensor, float, float, float]:
-    """Compute combined CE + sparse top-k KL + hidden-state cosine distance."""
+    """Compute combined CE + sparse top-k KL + hidden-state alignment loss."""
     vocab_size = student_logits.shape[-1]
-    ce_loss = F.cross_entropy(
-        student_logits.float().reshape(-1, vocab_size),
-        targets.reshape(-1),
-    )
-
     with torch.no_grad():
         t_vals, t_idx = torch.topk(teacher_logits.float(), k=min(top_k, vocab_size), dim=-1)
         t_probs = F.softmax(t_vals / temperature, dim=-1)
-
-    s_vals = torch.gather(student_logits.float(), dim=-1, index=t_idx)
-    s_log_probs = F.log_softmax(s_vals / temperature, dim=-1)
-    kl_loss = F.kl_div(s_log_probs, t_probs, reduction="none").sum(dim=-1).mean() * (
-        temperature * temperature
-    )
-
-    cos = F.cosine_similarity(student_hidden.float(), teacher_hidden.float(), dim=-1)
-    hid_loss = (1.0 - cos).mean()
-
-    total = (1.0 - alpha_kl) * ce_loss + alpha_kl * kl_loss + lambda_hid * hid_loss
-    return (
-        total,
-        float(ce_loss.detach().item()),
-        float(kl_loss.detach().item()),
-        float(hid_loss.detach().item()),
+    return _compute_heal_loss_from_topk(
+        student_logits,
+        student_hidden,
+        t_probs,
+        t_idx,
+        teacher_hidden,
+        targets,
+        alpha_kl=alpha_kl,
+        lambda_hid=lambda_hid,
+        temperature=temperature,
+        hid_loss_mode=hid_loss_mode,
     )
 
 
@@ -255,26 +294,35 @@ def heal_transplanted_model(
                 ):
                     t_out = teacher(input_ids=x, output_hidden_states=True, use_cache=False)
                     t_logits = t_out.logits
-                    t_hid = t_out.hidden_states[-1]
+                    t_hid = t_out.hidden_states[-1].detach()
+                    vocab_size = t_logits.shape[-1]
+                    t_vals, t_idx = torch.topk(
+                        t_logits.float(), k=min(cfg.top_k, vocab_size), dim=-1
+                    )
+                    t_probs = F.softmax(t_vals / cfg.temperature, dim=-1)
+                    del t_out, t_logits
 
                 with torch.amp.autocast(
                     device_type=device.type, dtype=torch.bfloat16, enabled=use_bf16
                 ):
                     s_out = student(input_ids=x, output_hidden_states=True, use_cache=False)
-                    loss, ce_v, kl_v, hid_v = _compute_heal_loss(
+                    loss, ce_v, kl_v, hid_v = _compute_heal_loss_from_topk(
                         s_out.logits,
                         s_out.hidden_states[-1],
-                        t_logits,
+                        t_probs,
+                        t_idx,
                         t_hid,
                         y,
                         alpha_kl=cfg.alpha_kl,
                         lambda_hid=cfg.lambda_hid,
                         temperature=cfg.temperature,
-                        top_k=cfg.top_k,
+                        hid_loss_mode=cfg.hid_loss_mode,
                     )
                     (loss / cfg.grad_accum_steps).backward()
+                    loss_val = float(loss.detach().item())
+                    del s_out, t_probs, t_idx, t_hid, loss
 
-                acc_loss += float(loss.detach().item())
+                acc_loss += loss_val
                 acc_ce += ce_v
                 acc_kl += kl_v
                 acc_hid += hid_v

@@ -17,7 +17,7 @@ Instead of trying to memorize encyclopedias in tiny weights, Epoch 3 targets pur
 
 ## Active Plan & Epoch 3 Highlights
 
-- **[Plan 001 — Epoch 3: From-Scratch Minimal Cognitive Core (`plan/001_epoch3_synthetic_core_plan.md`)](plan/001_epoch3_synthetic_core_plan.md)** *(Completed)*:
+- **[Plan 001 — Epoch 3: From-Scratch Minimal Cognitive Core (`plan/001_epoch3_synthetic_core_plan.md`)](plan/001_epoch3_synthetic_core_plan.md)** *(Closed — Postmortem Logged)*:
   - Mixed-provenance 3-tier synthetic + vetted human anchor + **offline top-16 logit distillation** from protocol-aligned `pyrenoia-qwen3-4b-v1.1.0`.
   - `K = 10` WSD-plateau adaptive curriculum with **Marginal Learning Progress ($\Delta L_a$)** and **`[0.05, 0.20]`** per-axis weight caps (`torch.compile`: **`34.6k tok/s`**, **`5.25 GiB`** peak VRAM on `1×` RTX 4070 Ti).
 
@@ -28,6 +28,8 @@ Instead of trying to memorize encyclopedias in tiny weights, Epoch 3 targets pur
 | **Arm C v3 (Offline `4B`, `K=3`)** | `50.3M` / `300M` | `99.5–100%` | **`90.0%`** | `96.7%` | `8 / 0 /` **`86%`** | **`16.0%`** | `17.9%` | — |
 | **Stage 2.0 R7 Cooldown** | `88.1M` / `645M` | **`100.0%`** | `77.5%` | **`100.0%`** | **`70 / 28`** / `6%` | `6.0%` | **`26.2%`** | `65.0%` / `0.0%` |
 | **Stage 2.1 (`265.7M` pool)** | `88.1M` / `1.0B` | **`100.0%`** | **`89.4%`** | **`100.0%`** | `16 / 6 /` **`80%`** | `6.0%` | `23.8%` | **`80.0%` / `75.0%`** |
+
+> **Epoch 3 Conclusion (Closed):** While Epoch 3 succeeded on **structured/formal mechanics** from scratch in `1.0B` tokens (`100%` tool syntax, `89.4–90.0%` `pyrenoia-DSL`, `80%` live `R@3`, `75–100%` abstention), it **failed on its most important target — free-prose language usage & grounded reading comprehension** (`0/12` live Wikipedia 1-hop, `0/8` multi-hop+`calc`, `6%` OOD `SQuAD v2` EM). See the full postmortem in [`plan/001_epoch3_synthetic_core_plan.md`](plan/001_epoch3_synthetic_core_plan.md#final-epoch-3-postmortem-closed). For a working local cognitive core on `1×` `12 GB` GPU, use release **[`v1.1.0`](https://github.com/domschl/pyrenoia/releases/tag/v1.1.0)** (fine-tuned `Qwen3-4B`).
 
 ## Setup & Verification
 

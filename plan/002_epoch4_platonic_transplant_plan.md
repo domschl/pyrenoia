@@ -81,4 +81,21 @@ Rather than trying to rediscover English grammar and world semantics from random
 
 ## 4. Results Log
 
-*(To be populated once Gate 1 completes.)*
+### Gate 1 — Arm 1 (`depth_mlp`: `10L / d=1024 / d_ff=1536`, cosine alignment, `110.1M` non-emb / `265.7M` total)
+- **Kept layers:** `[0, 1, 2, 3, 4, 5, 6, 7, 9, 27]` (`0.25×` non-embedding retention of `440.5M`).
+- **Healing:** `4,500` steps (`147.5M` English tokens), `8,228 tok/s`, `17,922s` (`4h 59m`), `val_ce: 15.051 → 3.155` (best checkpoint; `3.198` on `val_batches=32` eval).
+
+| Metric | Unpruned `Qwen3-0.6B` (`440.5M`) | Arm 1 Step 0 (`110.1M`) | Arm 1 Healed (`110.1M`) | Retention vs `0.6B` | Gate 1 Bar |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| Unseen English `val_ce` (PPL) | `3.0799` (`21.76`) | `15.0577` (`3.46M`) | **`3.1980` (`24.48`)** | **`+0.1181` nats** | `≤ +0.45` (PASS) |
+| Unseen Probes (mean) | `0.6708` | `0.0000` | **`0.6860`** | **`102.3%`** | `≥ 70%` (PASS) |
+| — `syntax_semantics` | `0.5167` | `0.0000` | `0.4105` | `79.4%` | — |
+| — `extract_1hop` | `1.0000` | `0.0000` | **`1.0000`** | **`100.0%`** | — |
+| — `multihop` | `0.3333` | `0.0000` | **`0.5833`** | **`175.0%`** | — |
+| — `coreference` | `0.8333` | `0.0000` | **`0.7500`** | **`90.0%`** | — |
+| Plain-text `SQuAD v2` (EM / F1) | `0.36` / `0.5963` | `0.00` / `0.0000` | `0.00` / `0.0802` | `13.5%` F1 | `≥ 70%` (FAIL) |
+
+- **Qualitative diagnosis:** Arm 1 recovered fluent English prose and matched/exceeded the teacher on unseen reading probes (`+0.118` nats `val_ce`, `102.3%` probes), **but failed plain-text `SQuAD v2` (`0.0802` F1)**. Spot-checking 5 predictions showed `[0]` included the right answer inside a verbose restated sentence, while `[1]–[4]` produced fluent but ungrounded continuations — consistent with losing mid/late-layer attention copying heads (`layers 10..26`) when cutting depth `28 → 10`.
+
+### Gate 1 — Arm 2 (`width_pca`: `28L / d=512 / d_ff=1536 / 8H-4KVH`, Gram-matrix alignment, `110.1M` non-emb / `187.9M` total)
+- *(Running — `runs/epoch4_gate1_arm2_pca_gram`)*

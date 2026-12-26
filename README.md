@@ -17,6 +17,8 @@ Instead of trying to memorize encyclopedias in tiny weights, Epoch 3 targets pur
 
 ## Active Plan & Epoch 3 Highlights
 
+- **[Plan 002 — Epoch 4: Platonic Weight-Space Transplant & Healing (`plan/002_epoch4_platonic_transplant_plan.md`)](plan/002_epoch4_platonic_transplant_plan.md)** *(Active — Gate 1)*:
+  - Importance-prunes `Qwen/Qwen3-0.6B` (`28L / d_ff=3072`) down to **`10L / d_ff=1536`** (`~110M` non-embedding / `~266M` total, tied embeddings intact) and heals it on `~150M` clean English prose tokens with `CE + top-32 KL + latent cosine alignment` from the unpruned teacher **before** adding any tools or DSL.
 - **[Plan 001 — Epoch 3: From-Scratch Minimal Cognitive Core (`plan/001_epoch3_synthetic_core_plan.md`)](plan/001_epoch3_synthetic_core_plan.md)** *(Closed — Postmortem Logged)*:
   - Mixed-provenance 3-tier synthetic + vetted human anchor + **offline top-16 logit distillation** from protocol-aligned `pyrenoia-qwen3-4b-v1.1.0`.
   - `K = 10` WSD-plateau adaptive curriculum with **Marginal Learning Progress ($\Delta L_a$)** and **`[0.05, 0.20]`** per-axis weight caps (`torch.compile`: **`34.6k tok/s`**, **`5.25 GiB`** peak VRAM on `1×` RTX 4070 Ti).

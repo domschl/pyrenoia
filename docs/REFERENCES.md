@@ -57,3 +57,12 @@
 - **GSM8K:** Cobbe, K., Kosaraju, V., Bavarian, M., et al. (2021). *Training Verifiers to Solve Math Word Problems* (`arXiv:2110.14168`). Used in [`scripts/eval_ood.py`](../scripts/eval_ood.py).
 - **SVAMP:** Patel, A., Bhattamishra, S., & Goyal, N. (2021). *Are NLP Models Really Able to Solve Simple Math Word Problems?* NAACL 2021 (`arXiv:2103.07191`). Used in [`src/pyrenoia/synthetic/calc_gen.py`](../src/pyrenoia/synthetic/calc_gen.py).
 - **SmolTalk:** Ben Allal, L., Lozhkov, A., Bakouch, E., et al. (2025). *SmolLM2: When Smol Goes Big — Data-Centric Training of a Small Language Model* (`arXiv:2502.02737`, `HuggingFaceTB/smol-smoltalk`). Anchors direct no-tool conversation in [`scripts/prepare_sft.py`](../scripts/prepare_sft.py).
+
+---
+
+## 7. Platonic Representations, Weight-Space Pruning & Latent Alignment
+
+- **The Platonic Representation Hypothesis:** Huh, M., Cheung, B., Wang, T., & Isola, P. (2024). *The Platonic Representation Hypothesis.* ICML 2024 (`arXiv:2405.07987`). Motivates viewing strong pretrained models as converging toward shared structural representations that can be compressed/projected rather than learned from zero.
+- **Ingressing Minds:** Levin, M. (2026). *Ingressing Minds: Causal, Non-Physical Patterns In-Form Natural, Synthetic, and Hybrid Embodiments.* *Philosophies*, 11(5):161 ([`mdpi.com/2409-9287/11/5/161`](https://www.mdpi.com/2409-9287/11/5/161)). Philosophical inspiration for exploring minimal substrates capable of hosting deductive/causal patterns.
+- **Platonic Reasoning:** Balestriero, R., & LeCun, Y. (2026). *Platonic Reasoning: Open-World Multimodal Reasoning Without Training on Paired Data* ([`arXiv:2611.41696`](https://arxiv.org/abs/2611.41696)). Motivates separating shared latent structure from surface-level paired fine-tuning.
+- **Minitron (Pruning & Distillation):** Muralidharan, S., Sreenivas, S. T., Joshi, R., et al. (2024). *Compact Language Models via Pruning and Knowledge Distillation.* NeurIPS 2024 (`arXiv:2407.14679`). Direct blueprint for Epoch 4's structured depth/MLP-width importance pruning followed by KL + hidden-state healing implemented in [`src/pyrenoia/transplant/`](../src/pyrenoia/transplant/).

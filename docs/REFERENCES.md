@@ -71,6 +71,8 @@
 
 ## 8. Memorization vs. Reasoning Disentanglement & Conditional Memory
 
+*Reading list curated from [@Arxiv_Daily](https://x.com/Arxiv_Daily/status/2136292404764569827).*
+
 - **From Memorization to Reasoning (K-FAC Curvature Spectrum):** Merullo, J., Vatsavaya, S., Bushnaq, L., & Lewis, O. (2025). *From Memorization to Reasoning in the Spectrum of Loss Curvature.* Goodfire (`arXiv:2510.24256`). Primary method for Epoch 5 ([`plan/003_epoch5_spectral_reasoning_core_plan.md`](../plan/003_epoch5_spectral_reasoning_core_plan.md)): uses K-FAC curvature eigenbases of MLP weights to suppress memorization while preserving open-book reasoning.
 - **Engram (Conditional Memory):** Dai, D., Zeng, W., Cheng, X., et al. (2026). *Conditional Memory via Scalable Lookup: A New Axis of Sparsity for Large Language Models.* DeepSeek-AI & Peking University (`arXiv:2601.07372`). Inspiration for the planned Epoch 6 CPU-RAM hashed $N$-gram fluency graft.
 - **Procedural Knowledge in Pretraining:** Ruis, L., et al. (2024). *Procedural Knowledge in Pretraining Drives Reasoning in Large Language Models.* ICLR 2025 (`arXiv:2411.12580`). Motivates calibrating K-FAC curvature on procedural reasoning + open-book QA rather than raw prose alone.

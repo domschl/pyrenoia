@@ -1,7 +1,16 @@
-"""Epoch 4 weight-space pruning, latent+KL healing, and pure-English Gate 1 evaluation."""
+"""Weight-space pruning, K-FAC spectral compression, latent+KL healing, and evaluation."""
 
 from pyrenoia.transplant.eval_english import evaluate_english_gate1, exact_match, token_f1
+from pyrenoia.transplant.eval_spectral import evaluate_spectral_model
 from pyrenoia.transplant.heal import HealConfig, heal_transplanted_model
+from pyrenoia.transplant.kfac import KFACFactors, collect_mlp_kfac, compute_kfac_eigendecomp
+from pyrenoia.transplant.micro_heal import (
+    MicroHealConfig,
+    build_packed_reasoning_pool,
+    micro_heal_model,
+    micro_heal_model_from_cache,
+    precompute_teacher_topk,
+)
 from pyrenoia.transplant.prune import (
     compute_layer_and_mlp_importance,
     compute_pca_and_width_importance,
@@ -9,16 +18,37 @@ from pyrenoia.transplant.prune import (
     prune_qwen3_model,
     prune_qwen3_width_pca,
 )
+from pyrenoia.transplant.spectral_compress import (
+    FactorizedLinear,
+    apply_kfac_spectral_filter,
+    apply_low_rank_compression,
+    restore_mlp_weights,
+    snapshot_mlp_weights,
+)
 
 __all__ = [
+    "FactorizedLinear",
     "HealConfig",
+    "KFACFactors",
+    "MicroHealConfig",
+    "apply_kfac_spectral_filter",
+    "apply_low_rank_compression",
+    "build_packed_reasoning_pool",
+    "collect_mlp_kfac",
+    "compute_kfac_eigendecomp",
     "compute_layer_and_mlp_importance",
     "compute_pca_and_width_importance",
     "count_qwen3_params",
     "evaluate_english_gate1",
+    "evaluate_spectral_model",
     "exact_match",
     "heal_transplanted_model",
+    "micro_heal_model",
+    "micro_heal_model_from_cache",
+    "precompute_teacher_topk",
     "prune_qwen3_model",
     "prune_qwen3_width_pca",
+    "restore_mlp_weights",
+    "snapshot_mlp_weights",
     "token_f1",
 ]

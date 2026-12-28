@@ -61,6 +61,7 @@ uv run pytest
 
 ## Documentation
 
+- **[Epoch 5 Plan (`plan/003_epoch5_spectral_reasoning_core_plan.md`)](plan/003_epoch5_spectral_reasoning_core_plan.md):** K-FAC spectral reasoning extraction (zero healing), Gate 5A/5B protocol, and Epoch 6 Engram healing pointers.
 - **[Epoch 4 Plan (`plan/002_epoch4_platonic_transplant_plan.md`)](plan/002_epoch4_platonic_transplant_plan.md):** Weight-space pruning (`depth_mlp` & `width_pca`), online KL + cosine/Gram-matrix healing, and Gate 1 postmortem.
 - **[Epoch 3 Plan (`plan/001_epoch3_synthetic_core_plan.md`)](plan/001_epoch3_synthetic_core_plan.md):** Architecture, data/distillation stack, adaptive curriculum protocol, and Stage 1 Go/No-Go gates.
 - **[`pyrenoia-DSL` Language Reference](docs/DSL_REFERENCE.md):** Syntax, `let` bindings, `|>` pipelines, bounded recursion, SymPy symbolic bridge, `prove(...)` logic engine, and sandbox limits.

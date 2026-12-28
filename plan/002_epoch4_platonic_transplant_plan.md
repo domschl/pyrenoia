@@ -1,6 +1,6 @@
 # Plan 002 — Epoch 4: Platonic Weight-Space Transplant & Healing (`Qwen3-0.6B` → `~110M` Non-Emb Core)
 
-> **Status:** Active — Executing Gate 1 (pure-English pruning & healing, no tools)
+> **Status:** Closed — Gate 1 Complete (English fluency & probes passed; zero-shot SQuAD v2 F1 failed on both arms; Gate 2 not executed)
 > **Previous Epoch:** [Plan 001 — Epoch 3 (`plan/001_epoch3_synthetic_core_plan.md`)](001_epoch3_synthetic_core_plan.md) *(Closed — structured mechanics passed, free-prose language understanding failed)*
 > **Hardware Target:** Single consumer GPU (`1×` RTX 4070 Ti, `12 GB` VRAM)
 
@@ -127,3 +127,12 @@ Rather than trying to rediscover English grammar and world semantics from random
 | Plain-text `SQuAD v2` F1 | `0.5963` | **`0.0802` (`13.5%`)** | `0.0769` (`12.9%`) | Tie (both failed) |
 
 - **Honest diagnosis:** Both arms clearly passed English language preservation (`val_ce` within **`+0.118–0.119` nats** of the `4×` larger teacher, unseen probes **`86.5–102.3%`**). Keeping depth in Arm 2 dramatically improved step-0 preservation (`12.38` vs `15.06`) and **`multihop` (`0.8333` vs `0.5833`)** with `78M` fewer total parameters, while Arm 1's wider `d=1024` residual stream retained stronger `syntax_semantics` (`0.4105` vs `0.0714`) and `coreference` (`0.7500` vs `0.4167`). Crucially, **both arms collapsed equally on zero-shot `SQuAD v2` F1 (`~0.08`)** — not because of pruning geometry, but because **`4,500` steps of raw-prose-only healing erased QA/instruction formatting**, turning both models back into prose completers (repeating questions or opening sentences instead of emitting concise answer spans).
+
+---
+
+## 5. Final Epoch 4 Postmortem (Closed)
+
+1. **Gate 1 Verdict (Partial Pass — Gate 2 Not Executed):** Both iso-parameter `110.1M` non-embedding arms (`0.25×` of `Qwen3-0.6B`'s `440.5M` non-embedding core) passed English language preservation (`val_ce` `+0.1181` / `+0.1187` nats vs. `≤ +0.45` bar; unseen probes `102.3%` for Arm 1 and `86.5%` for Arm 2 vs. `≥ 70%` bar), demonstrating that weight-space transplant + online KL/latent healing overcomes Epoch 3's from-scratch English fluency ceiling. However, both arms failed the plain-text `SQuAD v2` F1 bar (`0.0802` / `13.5%` and `0.0769` / `12.9%` vs. `≥ 70%`), so Gate 2 was not triggered.
+2. **Root Cause of `SQuAD v2` Collapse:** The failure was independent of pruning geometry — both `10L / d=1024` and `28L / d=512` collapsed identically to `~0.08` F1. Running `4,500` steps (`147.5M` tokens) of raw-prose-only healing erased QA/instruction formatting, reverting both models into prose completers.
+3. **Geometry Findings (Shallow-Wide vs. Deep-Thin):** Arm 2 (`28L / d=512`, global PCA-SVD projection + Gram-matrix relational alignment) used `77.8M` fewer total parameters (`187.9M` vs. `265.7M`), preserved far better step-0 `val_ce` (`12.38` vs. `15.06`), and excelled on `multihop` (`0.8333` vs. `0.5833`), while Arm 1's wider `d=1024` residual stream retained stronger `syntax_semantics` (`0.4105` vs. `0.0714`) and `coreference` (`0.7500` vs. `0.4167`).
+4. **Reusable Assets & Closure:** Reusable assets include `src/pyrenoia/transplant/` pruners (`depth_mlp` and `RMSNorm`-folded `width_pca`), the online top-`k` KL + cosine/Gram-matrix WSD healer, and the pure-English Gate 1 harness. Any future revisit should interleave lightweight QA/instruction replay during healing rather than training on raw prose alone. For a working local cognitive core on `1× 12 GB` GPU, release **[`v1.1.0`](https://github.com/domschl/pyrenoia/releases/tag/v1.1.0)** (fine-tuned `Qwen3-4B`) remains the recommended baseline.

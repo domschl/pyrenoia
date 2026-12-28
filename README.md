@@ -6,7 +6,7 @@
 
 > **`pyrenoia`** *(Greek **πυρήν** [pyren] "stone, pit, kernel" + **διάνοια** [dianoia] "discursive reasoning" — literally **"reasoning kernel"**)*
 >
-> **Epoch 3:** Training a minimal **cognitive core** (`50M–150M` parameters) **from scratch** on a single consumer GPU (`1×` `12 GB` VRAM) using **mixed-provenance data** (programmatic + seeded `llama.cpp` synthetic + vetted human anchor), an **adaptive weakness-driven curriculum on a WSD plateau**, and **teacher logit distillation**.
+> Single-GPU (`1×` `12 GB` VRAM) cognitive-core research across four epochs: static from-scratch pretraining (**Epoch 1**, `v1.0.0`), fine-tuned `Qwen3-4B` core & client (**Epoch 2**, `v1.1.0`), from-scratch mixed-provenance synthetic curriculum + distillation (**Epoch 3**, `v1.2.0`), and Platonic weight-space pruning & healing (**Epoch 4**, `v1.3.0`).
 
 Instead of trying to memorize encyclopedias in tiny weights, Epoch 3 targets pure cognitive operations over provided context — **reading comprehension, multi-hop synthesis, coreference, formal logic, symbolic offloading, `<|notes|>` compaction, and calibrated abstention** — built on four pillars:
 
@@ -15,10 +15,19 @@ Instead of trying to memorize encyclopedias in tiny weights, Epoch 3 targets pur
 3. **Mixed-Provenance Synthetic & Distillation Engine:** Tier A CPU procedural generators ([`src/pyrenoia/synthetic/`](src/pyrenoia/synthetic/)), Tier B/C seeded `llama-server` teacher synthesis (`src/pyrenoia/hf/llama_server.py`), vetted human anchor data, and online KL logit distillation.
 4. **Locked Audit Harness & Curriculum Firewall:** Strict separation between rotatable diagnostic probes (7 cognitive axes) and locked holdout evaluations (`eval_gate2.py`, `eval_dsl.py`, `eval_ood.py`, `eval_real_research.py`, `eval_client_robustness.py`).
 
-## Active Plan & Epoch 3 Highlights
+## Recent Research Epochs (Closed)
 
-- **[Plan 002 — Epoch 4: Platonic Weight-Space Transplant & Healing (`plan/002_epoch4_platonic_transplant_plan.md`)](plan/002_epoch4_platonic_transplant_plan.md)** *(Active — Gate 1)*:
-  - Importance-prunes `Qwen/Qwen3-0.6B` (`28L / d_ff=3072`) down to **`10L / d_ff=1536`** (`~110M` non-embedding / `~266M` total, tied embeddings intact) and heals it on `~150M` clean English prose tokens with `CE + top-32 KL + latent cosine alignment` from the unpruned teacher **before** adding any tools or DSL.
+- **[Plan 002 — Epoch 4: Platonic Weight-Space Transplant & Healing (`plan/002_epoch4_platonic_transplant_plan.md`)](plan/002_epoch4_platonic_transplant_plan.md)** *(Closed — Postmortem Logged)*:
+  - Compared two iso-parameter **`110.1M` non-embedding** pruning arms from `Qwen/Qwen3-0.6B` (`440.5M` non-emb), healed on `147.5M` clean English tokens (`CE + top-32 KL + latent alignment`): **Arm 1** (`10L / d=1024 / d_ff=1536`, cosine alignment) and **Arm 2** (`28L / d=512 / d_ff=1536 / 8H-4KVH`, global PCA-SVD projection + Gram-matrix relational alignment).
+
+| Model (`1×` RTX 4070 Ti) | Total / Non-Emb | `val_ce` (`Δ` vs `0.6B`) | Unseen Probes | `SQuAD v2` F1 |
+| :--- | :---: | :---: | :---: | :---: |
+| **Unpruned `Qwen3-0.6B`** | `596.0M` / `440.5M` | `3.0799` (`—`) | `0.6708` (`100.0%`) | `0.5963` (`100.0%`) |
+| **Arm 1 Healed (`10L / d=1024`, Cosine)** | `265.7M` / `110.1M` | **`3.1980` (`+0.1181`)** | **`0.6860` (`102.3%`)** | **`0.0802` (`13.5%`)** |
+| **Arm 2 Healed (`28L / d=512`, PCA + Gram)** | **`187.9M`** / `110.1M` | `3.1987` (`+0.1187`) | `0.5804` (`86.5%`) | `0.0769` (`12.9%`) |
+
+> **Epoch 4 Conclusion (Closed):** Both arms passed English preservation (`val_ce` `+0.118–0.119` nats, probes `86.5–102.3%`), overcoming Epoch 3's from-scratch fluency ceiling. However, both failed zero-shot plain-text `SQuAD v2` F1 (`~0.08`) because raw-prose-only healing erased QA/instruction formatting, so Gate 2 was not executed. See the full postmortem in [`plan/002_epoch4_platonic_transplant_plan.md`](plan/002_epoch4_platonic_transplant_plan.md#5-final-epoch-4-postmortem-closed).
+
 - **[Plan 001 — Epoch 3: From-Scratch Minimal Cognitive Core (`plan/001_epoch3_synthetic_core_plan.md`)](plan/001_epoch3_synthetic_core_plan.md)** *(Closed — Postmortem Logged)*:
   - Mixed-provenance 3-tier synthetic + vetted human anchor + **offline top-16 logit distillation** from protocol-aligned `pyrenoia-qwen3-4b-v1.1.0`.
   - `K = 10` WSD-plateau adaptive curriculum with **Marginal Learning Progress ($\Delta L_a$)** and **`[0.05, 0.20]`** per-axis weight caps (`torch.compile`: **`34.6k tok/s`**, **`5.25 GiB`** peak VRAM on `1×` RTX 4070 Ti).
@@ -52,6 +61,7 @@ uv run pytest
 
 ## Documentation
 
+- **[Epoch 4 Plan (`plan/002_epoch4_platonic_transplant_plan.md`)](plan/002_epoch4_platonic_transplant_plan.md):** Weight-space pruning (`depth_mlp` & `width_pca`), online KL + cosine/Gram-matrix healing, and Gate 1 postmortem.
 - **[Epoch 3 Plan (`plan/001_epoch3_synthetic_core_plan.md`)](plan/001_epoch3_synthetic_core_plan.md):** Architecture, data/distillation stack, adaptive curriculum protocol, and Stage 1 Go/No-Go gates.
 - **[`pyrenoia-DSL` Language Reference](docs/DSL_REFERENCE.md):** Syntax, `let` bindings, `|>` pipelines, bounded recursion, SymPy symbolic bridge, `prove(...)` logic engine, and sandbox limits.
 - **[Datasets & Licenses](docs/DATASETS.md):** Open-licensed Hugging Face manifests and procedural generators.
@@ -61,6 +71,8 @@ uv run pytest
 
 Previous phases are preserved intact as tagged GitHub releases:
 
+- **[`v1.3.0`](https://github.com/domschl/pyrenoia/releases/tag/v1.3.0) — Epoch 4 (Platonic Weight-Space Transplant & Healing, Closed):** Iso-parameter `110.1M` non-emb pruning from `Qwen3-0.6B` (`10L/d=1024` cosine vs. `28L/d=512` PCA-SVD + Gram-matrix alignment), passing English fluency & probes (`val_ce +0.118–0.119`, `86.5–102.3%` probes) while failing zero-shot `SQuAD v2` F1 (`~0.08`) due to raw-prose-only healing; Gate 2 not executed.
+- **[`v1.2.0`](https://github.com/domschl/pyrenoia/releases/tag/v1.2.0) — Epoch 3 (From-Scratch Minimal Cognitive Core, Closed):** Mixed-provenance 3-tier synthetic data, offline top-16 `4B` logit distillation, and `K=10` WSD Marginal Learning Progress curriculum (`88.1M` non-emb / `1.0B` tokens): `100%` tool syntax, `89.4%` `pyrenoia-DSL`, `80%` live Wikipedia `R@3`, `0` hallucinated cites, closed on the free-prose understanding ceiling.
 - **[`v1.1.0`](https://github.com/domschl/pyrenoia/releases/tag/v1.1.0) — Epoch 2 (Fine-Tuned `Qwen3-4B` Cognitive Core & Research Client v2):** QLoRA SFT, dual-adapter KL-regularized GRPO, exact `dequant-nf4` GGUF export (`Q6_K`, `4.70 GiB` co-resident VRAM, `115 tok/s`, `0` hallucinated citations across `680` locked tasks), interactive `pyrenoia chat` TUI client, `docs/STUDY_GUIDE.md`, and `docs/CLIENT_GUIDE.md`.
 - **[`v1.0.0`](https://github.com/domschl/pyrenoia/releases/tag/v1.0.0) — Epoch 1 (Initial From-Scratch Research, `33M–201M`):** Static human-curated dataset pretraining (`Outer-GRU`, UTF-8 byte-level `H-Net`, `13.5B` tokens) and the full `docs/EXPERIMENTS.md` monograph.
 

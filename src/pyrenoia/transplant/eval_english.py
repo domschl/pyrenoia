@@ -98,10 +98,10 @@ def _greedy_generate(
     return text.strip()
 
 
-def _is_echo(response: str, prompt: str, shingle_n: int = 5) -> bool:
+def _is_echo(response: str, prompt: str, shingle_n: int = 5, min_words: int = 10) -> bool:
     r_words = _normalize_text(response).split()
     p_words = _normalize_text(prompt).split()
-    if len(r_words) < shingle_n or len(p_words) < shingle_n:
+    if len(r_words) < max(shingle_n, min_words) or len(p_words) < shingle_n:
         return False
     p_shingles = {tuple(p_words[i : i + shingle_n]) for i in range(len(p_words) - shingle_n + 1)}
     r_shingles = [tuple(r_words[i : i + shingle_n]) for i in range(len(r_words) - shingle_n + 1)]

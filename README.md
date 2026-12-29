@@ -6,7 +6,7 @@
 
 > **`pyrenoia`** *(Greek **πυρήν** [pyren] "stone, pit, kernel" + **διάνοια** [dianoia] "discursive reasoning" — literally **"reasoning kernel"**)*
 >
-> Single-GPU (`1×` `12 GB` VRAM) cognitive-core research across five epochs: static from-scratch pretraining (**Epoch 1**, `v1.0.0`), fine-tuned `Qwen3-4B` core & client (**Epoch 2**, `v1.1.0`), from-scratch mixed-provenance synthetic curriculum + distillation (**Epoch 3**, `v1.2.0`), Platonic weight-space pruning & healing (**Epoch 4**, `v1.3.0`), and K-FAC spectral reasoning extraction & micro-healing (**Epoch 5**, `v1.4.0`).
+> Single-GPU (`1×` `12 GB` VRAM) cognitive-core research across six epochs: static from-scratch pretraining (**Epoch 1**, `v1.0.0`), fine-tuned `Qwen3-4B` core & client (**Epoch 2**, `v1.1.0`), from-scratch mixed-provenance synthetic curriculum + distillation (**Epoch 3**, `v1.2.0`), Platonic weight-space pruning & healing (**Epoch 4**, `v1.3.0`), K-FAC spectral reasoning extraction (**Epoch 5**, `v1.4.0`), and frozen CPU-RAM Engram fluency grafting (**Epoch 6**, `v1.5.0`).
 
 Instead of trying to memorize encyclopedias in tiny weights, Epoch 3 targets pure cognitive operations over provided context — **reading comprehension, multi-hop synthesis, coreference, formal logic, symbolic offloading, `<|notes|>` compaction, and calibrated abstention** — built on four pillars:
 
@@ -16,6 +16,18 @@ Instead of trying to memorize encyclopedias in tiny weights, Epoch 3 targets pur
 4. **Locked Audit Harness & Curriculum Firewall:** Strict separation between rotatable diagnostic probes (7 cognitive axes) and locked holdout evaluations (`eval_gate2.py`, `eval_dsl.py`, `eval_ood.py`, `eval_real_research.py`, `eval_client_robustness.py`).
 
 ## Recent Research Epochs (Closed)
+
+- **[Plan 004 — Epoch 6: Frozen Pretrained `Qwen3.8` / `Qwen4` Engram Fluency Graft (`plan/004_epoch6_engram_healing_plan.md`)](plan/004_epoch6_engram_healing_plan.md)** *(Closed — Winner: `1.7B` + `Qwen4-35B-A3B` `Q5_0` `14.1 GB` Engram)*:
+  - Grafted frozen CPU-RAM Engram/`PLE` tables (`0 GB` VRAM) onto Epoch 5's `-50%` MLP-compressed reasoning cores using a two-stage warm-start (`Arm B` bridge warmup → `Arm C-v2` joint fine-tuning).
+
+| Model / Donor Engram (`1,000` steps) | Table RAM | Bridge | `val_ce` (PPL) | `SQuAD v2` EM / F1 (vs base) | Probes (vs base) | Pert. Logic | CB Fact | CF Faith. |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **`1.7B` base** (`1409.4M` non-emb) | — | — | `2.8267` (`16.89`) | `0.40` / `0.5977` (`100.0%`) | `0.8377` (`100.0%`) | `0.5833` | `0.9600` | `0.9667` |
+| `1.7B` Arm A (`heal_alone`) | — | — | `3.5540` (`34.95`) | `0.44` / `0.5974` (`100.0%`) | `0.8333` (`99.5%`) | `0.5833` | `0.3400` | `1.0000` |
+| `1.7B` Arm C-v2 + `Qwen3.8` (`51.2B`) | `27 GB` | `10.5M` | `3.3723` (`29.15`) | `0.66` / `0.7746` (`129.6%`) | `0.8833` (`105.4%`) | `0.5833` | `0.3800` | **`1.0000`** |
+| **`1.7B` Arm C-v2 + `Qwen4-35B-A3B` (`20.5B`, `Q5_0`)** | **`14.1 GB`** | **`8.4M`** | **`3.3719` (`29.13`)** | **`0.66` / `0.7788` (`130.3%`)** | **`0.8833` (`105.4%`)** | **`0.7500`** | `0.4200` | **`1.0000`** |
+
+> **Epoch 6 Conclusion (Closed):** Two-stage Engram grafting beat `heal_alone` by **`-0.182` nats `val_ce`** (`+68%` larger lift on `1.7B` than `0.6B`), **`+18.1pp` `SQuAD v2` F1** (`130.3%` of unpruned `1.7B`), **`+16.7pp` perturbed logic**, and **`100.0%` counterfactual faithfulness** (`CB Math = 0%`). See [`plan/004_epoch6_engram_healing_plan.md`](plan/004_epoch6_engram_healing_plan.md#6-final-epoch-6-postmortem-closed).
 
 - **[Plan 003 — Epoch 5: K-FAC Spectral Reasoning Extractor (`plan/003_epoch5_spectral_reasoning_core_plan.md`)](plan/003_epoch5_spectral_reasoning_core_plan.md)** *(Closed — Passed Gate 5A & Gate 5B-MH)*:
   - Applied Goodfire's K-FAC loss-curvature spectral filter (`arXiv:2510.24256`) and physical `FactorizedLinear` K-FAC-whitened SVD (`-50%` MLP params) + `500`-step (`4.1M`-token) reasoning-anchored micro-healing on `Qwen3-0.6B` and `Qwen3-1.7B` (`0 GB` teacher VRAM on `1.7B` via offline CPU cache).
@@ -73,6 +85,7 @@ uv run pytest
 
 ## Documentation
 
+- **[Epoch 6 Plan (`plan/004_epoch6_engram_healing_plan.md`)](plan/004_epoch6_engram_healing_plan.md):** Frozen pretrained `Qwen3.8-Flash-Next` Engram (`51.2B` CPU-RAM `IQ4_NL` mmap) fluency graft on Epoch 5 reasoning cores.
 - **[Epoch 5 Plan (`plan/003_epoch5_spectral_reasoning_core_plan.md`)](plan/003_epoch5_spectral_reasoning_core_plan.md):** K-FAC spectral reasoning extraction (zero healing), Gate 5A/5B protocol, and Epoch 6 Engram healing pointers.
 - **[Epoch 4 Plan (`plan/002_epoch4_platonic_transplant_plan.md`)](plan/002_epoch4_platonic_transplant_plan.md):** Weight-space pruning (`depth_mlp` & `width_pca`), online KL + cosine/Gram-matrix healing, and Gate 1 postmortem.
 - **[Epoch 3 Plan (`plan/001_epoch3_synthetic_core_plan.md`)](plan/001_epoch3_synthetic_core_plan.md):** Architecture, data/distillation stack, adaptive curriculum protocol, and Stage 1 Go/No-Go gates.
@@ -84,6 +97,7 @@ uv run pytest
 
 Previous phases are preserved intact as tagged GitHub releases:
 
+- **[`v1.5.0`](https://github.com/domschl/pyrenoia/releases/tag/v1.5.0) — Epoch 6 (Frozen Pretrained Engram Fluency Graft, Closed):** Two-stage CPU-RAM Engram/`PLE` grafting (`Qwen4-35B-A3B` `20.5B` `Q5_0` `14.1 GB` beating `Qwen3.8-Flash-Next` `51.2B` `27 GB`) onto Epoch 5's `-50%` MLP-compressed `Qwen3-1.7B` core — **`val_ce -0.182` vs. heal-alone**, **`SQuAD v2 F1=0.7788` (`130.3%` of base)**, **`Pert. Logic=0.7500`**, **`CF Faith=100.0%`**.
 - **[`v1.4.0`](https://github.com/domschl/pyrenoia/releases/tag/v1.4.0) — Epoch 5 (K-FAC Spectral Reasoning Extractor & Micro-Healing, Closed):** Goodfire K-FAC spectral filter (`Gate 5A`) and physical `FactorizedLinear` K-FAC-whitened SVD (`-50%` MLP params) + `500`-step micro-healing (`Gate 5B-MH`) on `Qwen3-0.6B` and `Qwen3-1.7B` — stripping `~90%` of closed-book facts (`96% → 10%`) and `100%` of mental math while holding `100.0%` `SQuAD v2` F1 and `100.0%` counterfactual faithfulness.
 - **[`v1.3.0`](https://github.com/domschl/pyrenoia/releases/tag/v1.3.0) — Epoch 4 (Platonic Weight-Space Transplant & Healing, Closed):** Iso-parameter `110.1M` non-emb pruning from `Qwen3-0.6B` (`10L/d=1024` cosine vs. `28L/d=512` PCA-SVD + Gram-matrix alignment), passing English fluency & probes (`val_ce +0.118–0.119`, `86.5–102.3%` probes) while failing zero-shot `SQuAD v2` F1 (`~0.08`) due to raw-prose-only healing; Gate 2 not executed.
 - **[`v1.2.0`](https://github.com/domschl/pyrenoia/releases/tag/v1.2.0) — Epoch 3 (From-Scratch Minimal Cognitive Core, Closed):** Mixed-provenance 3-tier synthetic data, offline top-16 `4B` logit distillation, and `K=10` WSD Marginal Learning Progress curriculum (`88.1M` non-emb / `1.0B` tokens): `100%` tool syntax, `89.4%` `pyrenoia-DSL`, `80%` live Wikipedia `R@3`, `0` hallucinated cites, closed on the free-prose understanding ceiling.

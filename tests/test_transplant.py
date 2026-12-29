@@ -165,3 +165,20 @@ def test_width_pca_prune_and_gram_loss(tmp_path: Path) -> None:
     )
     assert torch.isfinite(total_loss)
     assert ce_v >= 0.0 and kl_v >= 0.0 and hid_v >= 0.0
+
+
+def test_is_echo_does_not_penalize_short_extracted_answers() -> None:
+    from pyrenoia.transplant.eval_english import _is_echo
+
+    prompt = (
+        "Because the valve froze overnight, the water pressure fell to zero in the main pipe. "
+        "What happened as a result?"
+    )
+    assert _is_echo("The water pressure fell to zero", prompt) is False
+    assert (
+        _is_echo(
+            "Because the valve froze overnight, the water pressure fell to zero in the main pipe",
+            prompt,
+        )
+        is True
+    )

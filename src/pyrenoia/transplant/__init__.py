@@ -1,5 +1,14 @@
 """Weight-space pruning, K-FAC spectral compression, latent+KL healing, and evaluation."""
 
+from pyrenoia.transplant.engram import (
+    EngramBridge,
+    EngramGraftedQwen3,
+    GGUFEngramTable,
+    InMemoryEngramTable,
+    compute_engram_ngram_hashes,
+    dequantize_iq4_nl_rows,
+    dequantize_q5_0_rows,
+)
 from pyrenoia.transplant.eval_english import evaluate_english_gate1, exact_match, token_f1
 from pyrenoia.transplant.eval_spectral import evaluate_spectral_model
 from pyrenoia.transplant.heal import HealConfig, heal_transplanted_model
@@ -27,18 +36,25 @@ from pyrenoia.transplant.spectral_compress import (
 )
 
 __all__ = [
+    "EngramBridge",
+    "EngramGraftedQwen3",
     "FactorizedLinear",
+    "GGUFEngramTable",
     "HealConfig",
+    "InMemoryEngramTable",
     "KFACFactors",
     "MicroHealConfig",
     "apply_kfac_spectral_filter",
     "apply_low_rank_compression",
     "build_packed_reasoning_pool",
     "collect_mlp_kfac",
+    "compute_engram_ngram_hashes",
     "compute_kfac_eigendecomp",
     "compute_layer_and_mlp_importance",
     "compute_pca_and_width_importance",
     "count_qwen3_params",
+    "dequantize_iq4_nl_rows",
+    "dequantize_q5_0_rows",
     "evaluate_english_gate1",
     "evaluate_spectral_model",
     "exact_match",

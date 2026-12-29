@@ -43,11 +43,11 @@ class ToolExecutor:
             try:
                 val = safe_calc(expr)
                 return ExecutionResult(ok=True, tool_name="calc", output=val)
-            except (ValueError, ArithmeticError, OverflowError):
+            except (ValueError, TypeError, ArithmeticError, OverflowError):
                 try:
                     val = safe_dsl(expr)
                     return ExecutionResult(ok=True, tool_name="calc", output=val)
-                except (DSLError, ValueError, ArithmeticError, OverflowError) as exc:
+                except (DSLError, ValueError, TypeError, ArithmeticError, OverflowError) as exc:
                     return ExecutionResult(ok=False, tool_name="calc", output=json.dumps({"error": str(exc)}))
 
         if self.retriever is None:

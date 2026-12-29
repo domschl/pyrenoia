@@ -73,6 +73,100 @@ def _load_student_pt(
     return adapter, tokenizer, meta
 
 
+def _load_engram_core(
+    ckpt_dir: Path,
+    device: torch.device,
+    max_seq_len: int,
+) -> tuple[HFModelAdapter, Any, dict[str, Any]]:
+    import json
+
+    from transformers import AutoTokenizer, Qwen3ForCausalLM
+
+    from pyrenoia.config import load_local_paths
+    from pyrenoia.transplant.engram import (
+        EngramBridge,
+        EngramGraftedQwen3,
+        GGUFEngramTable,
+        InMemoryEngramTable,
+    )
+    from pyrenoia.transplant.prune import count_qwen3_params
+    from pyrenoia.transplant.spectral_compress import apply_low_rank_compression
+
+    manifest = json.loads((ckpt_dir / "engram_core.json").read_text(encoding="utf-8"))
+    base_model = str(manifest["base_model"])
+    mlp_ratio = float(manifest.get("mlp_param_ratio", 0.50))
+    insert_layer = int(manifest.get("insert_layer", 1))
+    dtype = torch.bfloat16 if device.type == "cuda" else torch.float32
+
+    tok_src = str(ckpt_dir) if (ckpt_dir / "tokenizer.json").is_file() else base_model
+    tokenizer = AutoTokenizer.from_pretrained(tok_src, trust_remote_code=False)
+
+    if (ckpt_dir / "config.json").is_file():
+        from transformers import AutoConfig
+
+        cfg = AutoConfig.from_pretrained(ckpt_dir)
+        model = Qwen3ForCausalLM(cfg).to(dtype=dtype)
+    else:
+        model = Qwen3ForCausalLM.from_pretrained(base_model, torch_dtype=dtype)
+
+    apply_low_rank_compression(model, mlp_param_ratio=mlp_ratio, method="plain_svd", device="cpu")
+    core_sd = torch.load(ckpt_dir / "core_state_dict.pt", map_location="cpu", weights_only=True)
+    model.load_state_dict(core_sd)
+    model = model.to(device)
+    model.eval()
+
+    if manifest.get("in_memory_test"):
+        engram_table: Any = InMemoryEngramTable(
+            ngram_size=int(manifest.get("ngram_size", 3)),
+            heads_per_ngram=int(manifest.get("heads_per_ngram", 2)),
+            head_dim=int(manifest.get("head_dim", 8)),
+            head_vocab_size=int(manifest.get("head_vocab_size", 64)),
+        )
+    else:
+        relpath = manifest.get("engram_gguf_relpath")
+        if relpath:
+            gguf_dir = load_local_paths().gguf_dir
+            if gguf_dir is None:
+                raise ValueError("gguf_dir must be configured in configs/sources.local.yaml")
+            engram_path = gguf_dir / relpath
+        else:
+            engram_path = Path(str(manifest["engram_gguf"])).expanduser()
+        engram_table = GGUFEngramTable(engram_path, tokenizer)
+
+    bridge = EngramBridge(
+        engram_dim=engram_table.engram_dim,
+        hidden_size=int(model.config.hidden_size),
+        conv_kernel=int(manifest.get("conv_kernel", 4)),
+    )
+    bridge_sd = torch.load(
+        ckpt_dir / "bridge_state_dict.pt", map_location="cpu", weights_only=True
+    )
+    bridge.load_state_dict(bridge_sd)
+    bridge = bridge.to(device=device, dtype=dtype)
+    bridge.eval()
+
+    grafted = EngramGraftedQwen3(model, engram_table, bridge, insert_layer=insert_layer)
+
+    total_p, non_emb_p = count_qwen3_params(model)
+    adapter = HFModelAdapter(
+        model,
+        tokenizer,
+        model_name=ckpt_dir.name,
+        device=device,
+        max_seq_len=max_seq_len,
+    )
+    # Keep a strong reference on the adapter (not on model, to avoid an nn.Module cycle)
+    adapter._engram_grafted = grafted  # type: ignore[attr-defined]
+    meta = {
+        "backend": "engram_core",
+        "model_name": ckpt_dir.name,
+        "params": total_p,
+        "non_emb_params": non_emb_p,
+        "insert_layer": insert_layer,
+    }
+    return adapter, tokenizer, meta
+
+
 def load_any_model(
     model_or_checkpoint: str | Path,
     *,
@@ -86,10 +180,12 @@ def load_any_model(
     cache_prompt: bool = True,
     request_timeout_s: float = 120.0,
 ) -> tuple[HFModelAdapter | LlamaServerAdapter | Any, Any, dict[str, Any]]:
-    """Load a local .pt student, GGUF / llama-server target, or Hugging Face / PEFT model."""
+    """Load a local .pt student, engram_core dir, GGUF / llama-server target, or HF/PEFT model."""
     dev = device or torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
     ckpt_path = Path(model_or_checkpoint)
+    if ckpt_path.is_dir() and (ckpt_path / "engram_core.json").is_file():
+        return _load_engram_core(ckpt_path, dev, max_seq_len)
     if ckpt_path.is_file() and ckpt_path.suffix == ".pt":
         return _load_student_pt(ckpt_path, dev)
 

@@ -150,3 +150,44 @@ def test_engram_grafted_qwen3_cached_decode_matches_full_forward() -> None:
 
     grafted.remove_hooks()
     assert torch.allclose(full_logits, cached_logits, atol=1e-4, rtol=1e-4)
+
+
+def test_load_any_model_engram_core_dir(tmp_path) -> None:
+    import json
+
+    from pyrenoia.harness.runner import load_any_model
+    from pyrenoia.transplant.spectral_compress import apply_low_rank_compression
+
+    model = _tiny_qwen3()
+    apply_low_rank_compression(model, mlp_param_ratio=0.50, method="plain_svd", device="cpu")
+    table = InMemoryEngramTable(ngram_size=3, heads_per_ngram=2, head_dim=8, head_vocab_size=64)
+    bridge = EngramBridge(engram_dim=table.engram_dim, hidden_size=32, conv_kernel=4)
+
+    ckpt_dir = tmp_path / "engram_core_test"
+    ckpt_dir.mkdir()
+    model.config.save_pretrained(ckpt_dir)
+    torch.save(model.state_dict(), ckpt_dir / "core_state_dict.pt")
+    torch.save(bridge.state_dict(), ckpt_dir / "bridge_state_dict.pt")
+    (ckpt_dir / "engram_core.json").write_text(
+        json.dumps(
+            {
+                "base_model": "Qwen/Qwen3-0.6B",
+                "mlp_param_ratio": 0.50,
+                "insert_layer": 1,
+                "in_memory_test": True,
+                "ngram_size": 3,
+                "heads_per_ngram": 2,
+                "head_dim": 8,
+                "head_vocab_size": 64,
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    adapter, _tok, meta = load_any_model(ckpt_dir, device=torch.device("cpu"))
+    assert meta["backend"] == "engram_core"
+    with torch.no_grad():
+        logits = adapter.model(input_ids=torch.randint(1, 128, (1, 4)), use_cache=False).logits
+    assert logits.shape == (1, 4, 128)
+    assert torch.isfinite(logits).all()
+    adapter._engram_grafted.remove_hooks()

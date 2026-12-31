@@ -22,6 +22,7 @@ from pyrenoia.transplant import (
     MicroHealConfig,
     apply_kfac_spectral_filter,
     apply_low_rank_compression,
+    build_asymmetric_mlp_ratios,
     build_packed_reasoning_pool,
     collect_mlp_kfac,
     compute_kfac_eigendecomp,
@@ -31,6 +32,23 @@ from pyrenoia.transplant import (
     micro_heal_model_from_cache,
     precompute_teacher_topk,
 )
+
+
+def _resolve_per_layer_ratios(raw: str, num_layers: int) -> list[float] | None:
+    s = raw.strip()
+    if not s:
+        return None
+    if s == "bookend_strip":
+        return build_asymmetric_mlp_ratios(num_layers, mode="bookend_strip")
+    p = Path(s)
+    data = json.loads(p.read_text(encoding="utf-8")) if p.is_file() else json.loads(s)
+    if isinstance(data, dict) and "per_layer_mlp_ratios" in data:
+        data = data["per_layer_mlp_ratios"]
+    if isinstance(data, list):
+        if len(data) != num_layers:
+            raise ValueError(f"Expected {num_layers} per-layer ratios, got {len(data)}")
+        return [float(x) for x in data]
+    raise ValueError(f"Unsupported --per-layer-mlp-ratios value: {raw!r}")
 
 
 def _print_comparison_table(
@@ -73,6 +91,18 @@ def main() -> int:
     parser.add_argument("--shard-dir", type=Path, default=Path("data/epoch4_english_qwen"))
     parser.add_argument("--output-dir", type=Path, default=Path("runs/epoch5_micro_heal_0.6b"))
     parser.add_argument("--mlp-param-ratio", type=float, default=0.50)
+    parser.add_argument(
+        "--per-layer-mlp-ratios",
+        type=str,
+        default="",
+        help="Optional 'bookend_strip', JSON list, or path to JSON containing per_layer_mlp_ratios.",
+    )
+    parser.add_argument(
+        "--arms",
+        type=str,
+        default="unpruned_teacher,spectral_teacher",
+        help="Comma-separated subset of unpruned_teacher,spectral_teacher.",
+    )
     parser.add_argument("--teacher-rho", type=float, default=0.50)
     parser.add_argument("--calib-batches", type=int, default=128)
     parser.add_argument("--calib-seq-len", type=int, default=384)
@@ -109,6 +139,19 @@ def main() -> int:
     print("\n=== [1/4] Baseline Eval & K-FAC Collection ===", flush=True)
     base_model = Qwen3ForCausalLM.from_pretrained(args.model, torch_dtype=dtype).to(device)
     base_model.eval()
+    num_layers = int(base_model.config.num_hidden_layers)
+    per_layer_ratios = _resolve_per_layer_ratios(args.per_layer_mlp_ratios, num_layers)
+    if per_layer_ratios is not None:
+        print(
+            f"Using per-layer MLP ratios (mean={sum(per_layer_ratios)/len(per_layer_ratios):.3f}): "
+            f"{per_layer_ratios}",
+            flush=True,
+        )
+    selected_arms = [a.strip() for a in args.arms.split(",") if a.strip()]
+    valid_arms = {"unpruned_teacher", "spectral_teacher"}
+    for a in selected_arms:
+        if a not in valid_arms:
+            raise ValueError(f"Unknown arm {a!r}; expected subset of {sorted(valid_arms)}")
     total_p, non_emb_p = count_qwen3_params(base_model)
     baseline_eval = evaluate_spectral_model(
         base_model,
@@ -170,10 +213,10 @@ def main() -> int:
 
     n_train_seqs = args.total_steps * args.grad_accum_steps
     arms_out: list[dict[str, Any]] = []
-    for arm_name, use_spectral_teacher in (
-        ("unpruned_teacher", False),
-        ("spectral_teacher", True),
-    ):
+    arm_pairs = [
+        (name, name == "spectral_teacher") for name in selected_arms
+    ]
+    for arm_name, use_spectral_teacher in arm_pairs:
         print(f"\n=== [Arm] {arm_name} (spectral={use_spectral_teacher}) ===", flush=True)
         teacher = Qwen3ForCausalLM.from_pretrained(args.model, torch_dtype=dtype).to(device)
         teacher.eval()
@@ -199,6 +242,7 @@ def main() -> int:
         comp_info = apply_low_rank_compression(
             student,
             mlp_param_ratio=args.mlp_param_ratio,
+            per_layer_ratios=per_layer_ratios,
             method="kfac_svd",
             eigendecomps=eigendecomps,
             device=device,
@@ -233,6 +277,18 @@ def main() -> int:
         arm_dir = args.output_dir / arm_name
         arm_dir.mkdir(parents=True, exist_ok=True)
         torch.save(student.state_dict(), arm_dir / "student_state_dict.pt")
+        (arm_dir / "compression_meta.json").write_text(
+            json.dumps(
+                {
+                    "model": args.model,
+                    "mlp_param_ratio": args.mlp_param_ratio,
+                    "per_layer_mlp_ratios": per_layer_ratios,
+                    "compression": comp_info,
+                },
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
 
         arm_row = {
             "name": arm_name,
@@ -270,6 +326,7 @@ def main() -> int:
     summary = {
         "model": args.model,
         "mlp_param_ratio": args.mlp_param_ratio,
+        "per_layer_mlp_ratios": per_layer_ratios,
         "teacher_rho": args.teacher_rho,
         "heal_config": heal_cfg.to_dict(),
         "baseline": baseline_eval,

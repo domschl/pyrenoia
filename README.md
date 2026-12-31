@@ -6,7 +6,7 @@
 
 > **`pyrenoia`** *(Greek **πυρήν** [pyren] "stone, pit, kernel" + **διάνοια** [dianoia] "discursive reasoning" — literally **"reasoning kernel"**)*
 >
-> Single-GPU (`1×` `12 GB` VRAM) cognitive-core research across seven epochs: static from-scratch pretraining (**Epoch 1**, `v1.0.0`), fine-tuned `Qwen3-4B` core & client (**Epoch 2**, `v1.1.0`), from-scratch mixed-provenance synthetic curriculum + distillation (**Epoch 3**, `v1.2.0`), Platonic weight-space pruning & healing (**Epoch 4**, `v1.3.0`), K-FAC spectral reasoning extraction (**Epoch 5**, `v1.4.0`), frozen CPU-RAM Engram fluency grafting (**Epoch 6**, `v1.5.0`), and full `pyrenoia` tool/DSL/RAG adaptation on `1.7B + Qwen4-35B-A3B` Engram (**Epoch 7**, `v1.6.0`).
+> Single-GPU (`1×` `12 GB` VRAM) cognitive-core research across eight epochs: static from-scratch pretraining (**Epoch 1**, `v1.0.0`), fine-tuned `Qwen3-4B` core & client (**Epoch 2**, `v1.1.0`), from-scratch mixed-provenance synthetic curriculum + distillation (**Epoch 3**, `v1.2.0`), Platonic weight-space pruning & healing (**Epoch 4**, `v1.3.0`), K-FAC spectral reasoning extraction (**Epoch 5**, `v1.4.0`), frozen CPU-RAM Engram fluency grafting (**Epoch 6**, `v1.5.0`), full `pyrenoia` tool/DSL/RAG adaptation on `1.7B + Qwen4-35B-A3B` Engram (**Epoch 7**, `v1.6.0`), and anatomically-asymmetric `bookend_strip` K-FAC SVD (`L0–L1: 1.00`, `L2–L6: 0.30`, `L7–L20: 0.65`, `L21–L26: 0.20`, `L27: 0.50`) + contrastive circuit dialing (**Epoch 8**, `v1.7.0`).
 
 Instead of trying to memorize encyclopedias in tiny weights, Epoch 3 targets pure cognitive operations over provided context — **reading comprehension, multi-hop synthesis, coreference, formal logic, symbolic offloading, `<|notes|>` compaction, and calibrated abstention** — built on four pillars:
 
@@ -16,6 +16,20 @@ Instead of trying to memorize encyclopedias in tiny weights, Epoch 3 targets pur
 4. **Locked Audit Harness & Curriculum Firewall:** Strict separation between rotatable diagnostic probes (7 cognitive axes) and locked holdout evaluations (`eval_gate2.py`, `eval_dsl.py`, `eval_ood.py`, `eval_real_research.py`, `eval_client_robustness.py`).
 
 ## Recent Research Epochs (Closed)
+
+- **[Plan 006 — Epoch 8: Anatomically-Aware Contrastive Surgery & `bookend_strip` K-FAC SVD (`plan/006_epoch8_anatomical_dissociation_plan.md`)](plan/006_epoch8_anatomical_dissociation_plan.md)** *(Closed — `99.4%` DSL, `100.0%` Tool Syntax `707/707`, `100.0%` Gate 2 Ret/Cite/Abst)*:
+  - Replaced Epoch 5's uniform `0.50×` K-FAC SVD with an anatomically-asymmetric **`bookend_strip` schedule** (`L0–L1: 1.00`, `L2–L6: 0.30`, `L7–L20: 0.65`, `L21–L26: 0.20`, `L27: 0.50`, `mean=0.511×`, `892.7M` non-emb) inspired by `HassamGani/weight-space-double-dissociation`, followed by micro-healing (`syntax_semantics=1.0000`, `CB Fact=4%`), `Qwen4-35B-A3B` Engram grafting (`val_ce=3.3536`, `Pert. Logic=0.8333`), and `pyrenoia` SFT + calibration (`best_val_ce=0.1264`, `~1.47×` abstain / `3×` math & multi-hop).
+
+| Suite | Epoch 7 v3 (`1×` abst) | Epoch 7.1 Cal (`2×` abst) | **Epoch 8 `bookend_strip` (`~1.47×`)** | `v1.1.0` (`Qwen3-4B`) |
+| :--- | :---: | :---: | :---: | :---: |
+| **`pyrenoia-DSL` (`160`)** | `96.2%` (`99.4%` syn) | `98.8%` (`99.4%` syn) | **`99.4%` (`159/160`, `100.0%` syn)** | `98.1%` |
+| **Gate 2 Syntax / `calc` / `Ret` / `Cite` / `Abst` (hal)** | `95.3 / 89 / 88 / 94 / 100%` (`2`) | `100 / 99 / 98.9 / 100 / 100%` (`0`) | **`100 / 98 / 100 / 100 / 100%` (`0` hal)** | `100 / 100 / 100 / 100 / 100%` (`0`) |
+| **OOD `SQuAD v2` Cite / EM / Abst. (hal)** | **`98 / 54`** `/ 6%` (`0`) | `22 / 14 /` **`84%` (`0`)** | **`70 / 50 / 44%` (`0` hal)** | — |
+| **OOD `GSM8K` EM / Tool Syntax** | `4.0% / 94.5%` | `16.0% / 99.1%` | **`16.0%` / `100.0%` (`122/122`)** | `64.0%` |
+| **Live `209k` Wiki `R@3` / 1-Hop / Multi-Hop** | `80% /` **`58.3%`** `/ 25%` | **`85%`** `/ 50% / 50%` | `80% / 41.7% /` **`50.0%`** | — |
+| **Live `209k` Wiki Cite (hal) / Word Math / Abst.** | `85%` (`2`) / **`62.5%`** `/ 50%` | **`90%` (`0`)** `/ 37.5% /` **`87.5%`** | `90%` (`2`) / `50.0% / 37.5%` | `100%` (`0`) / — / `100%` |
+
+> **Epoch 8 Conclusion (Closed):** Leaving `L0–L1` uncompressed and shifting capacity from the memory bookends into the middle cognitive core set all-time `pyrenoia` records (**`99.4%` DSL**, **`100.0%` tool syntax across `707/707` calls**, **`100.0%` Gate 2 retrieval/cite/abstain**, **`best_val_ce=0.1264`**) and landed a balanced OOD `SQuAD v2` Pareto midpoint (`70/50/44%`, `0` hal). `OOD GSM8K EM` stayed flat at `16.0%` (bounded by SFT/GRPO reasoning data & `1.7B` capacity). See [`plan/006_epoch8_anatomical_dissociation_plan.md`](plan/006_epoch8_anatomical_dissociation_plan.md#6-final-epoch-8-postmortem-closed).
 
 - **[Plan 005 — Epoch 7: `pyrenoia` Tool / DSL / RAG Adaptation on `1.7B + Qwen4-35B-A3B Engram` (`plan/005_epoch7_engram_pyrenoia_sft_plan.md`)](plan/005_epoch7_engram_pyrenoia_sft_plan.md)** *(Closed — `98.8%` DSL, `0` Hallucinated Citations Across All Suites)*:
   - Adapted Epoch 6's `880.9M` non-emb core + `8.4M` bridge + frozen `14.1 GB` `Qwen4-35B-A3B` `Q5_0` CPU-RAM Engram table via calibrated SFT (`v3`: `1` epoch; `7.1 cal`: `+1,200` steps with `3×` math/multi-hop, `2×` abstention).
@@ -99,6 +113,7 @@ uv run pytest
 
 ## Documentation
 
+- **[Epoch 8 Plan (`plan/006_epoch8_anatomical_dissociation_plan.md`)](plan/006_epoch8_anatomical_dissociation_plan.md):** Anatomically-asymmetric `bookend_strip` K-FAC SVD, contrastive circuit dialing, and full locked audit (`99.4%` DSL, `100.0%` tool syntax `707/707`).
 - **[Epoch 7 Plan (`plan/005_epoch7_engram_pyrenoia_sft_plan.md`)](plan/005_epoch7_engram_pyrenoia_sft_plan.md):** `pyrenoia` tool/`DSL`/RAG SFT adaptation on the Epoch 6 `1.7B + Qwen4-35B-A3B Engram` core.
 - **[Epoch 6 Plan (`plan/004_epoch6_engram_healing_plan.md`)](plan/004_epoch6_engram_healing_plan.md):** Frozen pretrained `Qwen3.8-Flash-Next` Engram (`51.2B` CPU-RAM `IQ4_NL` mmap) fluency graft on Epoch 5 reasoning cores.
 - **[Epoch 5 Plan (`plan/003_epoch5_spectral_reasoning_core_plan.md`)](plan/003_epoch5_spectral_reasoning_core_plan.md):** K-FAC spectral reasoning extraction (zero healing), Gate 5A/5B protocol, and Epoch 6 Engram healing pointers.

@@ -141,6 +141,7 @@ def apply_low_rank_compression(
     model: Qwen3ForCausalLM,
     *,
     mlp_param_ratio: float,
+    per_layer_ratios: dict[int, float] | list[float] | None = None,
     method: str = "kfac_svd",
     eigendecomps: dict[tuple[int, str], tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]]
     | None = None,
@@ -151,6 +152,8 @@ def apply_low_rank_compression(
 
     Supports ``method="plain_svd"`` (unweighted SVD of ``W``) and ``method="kfac_svd"``
     (SVD of K-FAC-whitened ``G^{1/2} W A^{1/2}``, un-whitened into ``u_proj`` and ``v_proj``).
+    When ``per_layer_ratios`` is provided, layers with ``ratio >= 1.0`` are kept intact
+    as original ``nn.Linear`` modules.
     """
     if method not in ("plain_svd", "kfac_svd"):
         raise ValueError(f"Unsupported compression method: {method}")
@@ -158,11 +161,16 @@ def apply_low_rank_compression(
         raise ValueError("eigendecomps is required when method='kfac_svd'")
 
     dev = torch.device(device)
-    ranks: dict[str, int] = {}
+    ranks: dict[str, int | None] = {}
     orig_mlp_params = 0
     new_mlp_params = 0
 
     for layer_idx, layer in enumerate(model.model.layers):
+        layer_ratio = (
+            float(per_layer_ratios[layer_idx])
+            if per_layer_ratios is not None
+            else float(mlp_param_ratio)
+        )
         for proj_name in target_projections:
             lin = getattr(layer.mlp, proj_name)
             if not isinstance(lin, nn.Linear):
@@ -170,9 +178,14 @@ def apply_low_rank_compression(
                     f"Expected nn.Linear at layers[{layer_idx}].mlp.{proj_name}, got {type(lin)}"
                 )
             d_out, d_in = lin.out_features, lin.in_features
-            r = _choose_rank(d_out, d_in, mlp_param_ratio)
-            ranks[f"L{layer_idx}.{proj_name}"] = r
             orig_mlp_params += d_out * d_in
+            if layer_ratio >= 1.0:
+                ranks[f"L{layer_idx}.{proj_name}"] = None
+                new_mlp_params += d_out * d_in
+                continue
+
+            r = _choose_rank(d_out, d_in, layer_ratio)
+            ranks[f"L{layer_idx}.{proj_name}"] = r
             new_mlp_params += r * (d_out + d_in)
 
             w = lin.weight.data.to(device=dev, dtype=torch.float32)
@@ -220,7 +233,7 @@ def apply_low_rank_compression(
             setattr(layer.mlp, proj_name, fac)
 
     total_params, non_emb_params = count_qwen3_params(model)
-    return {
+    out: dict[str, Any] = {
         "method": method,
         "mlp_param_ratio": round(mlp_param_ratio, 4),
         "actual_mlp_param_ratio": round(new_mlp_params / max(1, orig_mlp_params), 4),
@@ -230,3 +243,11 @@ def apply_low_rank_compression(
         "non_emb_params": non_emb_params,
         "sample_ranks": {k: v for k, v in list(ranks.items())[:3]},
     }
+    if per_layer_ratios is not None:
+        if isinstance(per_layer_ratios, dict):
+            out["per_layer_ratios"] = [
+                round(float(per_layer_ratios[i]), 4) for i in range(len(model.model.layers))
+            ]
+        else:
+            out["per_layer_ratios"] = [round(float(x), 4) for x in per_layer_ratios]
+    return out

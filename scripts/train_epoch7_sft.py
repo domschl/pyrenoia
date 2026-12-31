@@ -195,6 +195,12 @@ def main() -> int:
         default=Path("runs/epoch6_engram_1.7b_qwen4/arm_C_joint_heal_engram/bridge_state_dict.pt"),
     )
     parser.add_argument("--mlp-param-ratio", type=float, default=0.50)
+    parser.add_argument(
+        "--per-layer-mlp-ratios",
+        type=str,
+        default="",
+        help="Optional JSON list or path to JSON containing per_layer_mlp_ratios.",
+    )
     parser.add_argument("--engram-gguf-relpath", type=str, default="Qwen4/Qwen4-35B-A3B-Q4_K_M.gguf")
     parser.add_argument("--insert-layer", type=int, default=1)
     parser.add_argument("--train-jsonl", type=Path, default=Path("data/sft/train.jsonl"))
@@ -242,10 +248,24 @@ def main() -> int:
         _unmasked0 = tokenizer.decode([t for t in _labs0.tolist() if t != -100], skip_special_tokens=False)
         print(f"Sanity train[0] unmasked labels: {_unmasked0[:260]!r}", flush=True)
 
+    per_layer_ratios: list[float] | None = None
+    if args.per_layer_mlp_ratios.strip():
+        raw_p = Path(args.per_layer_mlp_ratios)
+        parsed = json.loads(raw_p.read_text(encoding="utf-8")) if raw_p.is_file() else json.loads(args.per_layer_mlp_ratios)
+        if isinstance(parsed, dict) and "per_layer_mlp_ratios" in parsed:
+            parsed = parsed["per_layer_mlp_ratios"]
+        per_layer_ratios = [float(x) for x in parsed]
+
     print("Mounting frozen Qwen4 Engram table & loading Epoch 6 checkpoint...", flush=True)
     engram_table = GGUFEngramTable(engram_path, tokenizer)
     model = Qwen3ForCausalLM.from_pretrained(args.model, torch_dtype=dtype)
-    apply_low_rank_compression(model, mlp_param_ratio=args.mlp_param_ratio, method="plain_svd", device="cpu")
+    apply_low_rank_compression(
+        model,
+        mlp_param_ratio=args.mlp_param_ratio,
+        per_layer_ratios=per_layer_ratios,
+        method="plain_svd",
+        device="cpu",
+    )
     model.load_state_dict(torch.load(args.core_checkpoint, map_location="cpu", weights_only=True))
     model = model.to(device)
 
@@ -367,13 +387,15 @@ def main() -> int:
                 )
 
     grafted.remove_hooks()
-    manifest = {
+    manifest: dict[str, Any] = {
         "base_model": args.model,
         "mlp_param_ratio": args.mlp_param_ratio,
         "insert_layer": args.insert_layer,
         "conv_kernel": 4,
         "engram_gguf_relpath": args.engram_gguf_relpath,
     }
+    if per_layer_ratios is not None:
+        manifest["per_layer_mlp_ratios"] = per_layer_ratios
     (args.output_dir / "engram_core.json").write_text(
         json.dumps(manifest, indent=2), encoding="utf-8"
     )

@@ -271,15 +271,34 @@ def _train_arm(
     }
 
 
+def _parse_per_layer_ratios(raw: str) -> list[float] | None:
+    if not raw.strip():
+        return None
+    p = Path(raw)
+    data = json.loads(p.read_text(encoding="utf-8")) if p.is_file() else json.loads(raw)
+    if isinstance(data, dict) and "per_layer_mlp_ratios" in data:
+        data = data["per_layer_mlp_ratios"]
+    if isinstance(data, list):
+        return [float(x) for x in data]
+    raise ValueError(f"Expected JSON list or file with per_layer_mlp_ratios, got {type(data)}")
+
+
 def _load_compressed_core(
     model_name: str,
     checkpoint_path: Path,
     mlp_param_ratio: float,
     dtype: torch.dtype,
     device: torch.device,
+    per_layer_ratios: list[float] | None = None,
 ) -> Qwen3ForCausalLM:
     m = Qwen3ForCausalLM.from_pretrained(model_name, torch_dtype=dtype)
-    apply_low_rank_compression(m, mlp_param_ratio=mlp_param_ratio, method="plain_svd", device="cpu")
+    apply_low_rank_compression(
+        m,
+        mlp_param_ratio=mlp_param_ratio,
+        per_layer_ratios=per_layer_ratios,
+        method="plain_svd",
+        device="cpu",
+    )
     sd = torch.load(checkpoint_path, map_location="cpu", weights_only=True)
     m.load_state_dict(sd)
     return m.to(device)
@@ -294,6 +313,12 @@ def main() -> int:
         default=Path("runs/epoch5_micro_heal_0.6b/spectral_teacher/student_state_dict.pt"),
     )
     parser.add_argument("--mlp-param-ratio", type=float, default=0.50)
+    parser.add_argument(
+        "--per-layer-mlp-ratios",
+        type=str,
+        default="",
+        help="Optional JSON list or path to JSON containing per_layer_mlp_ratios.",
+    )
     parser.add_argument("--engram-dir", type=Path, default=None)
     parser.add_argument("--shard-dir", type=Path, default=Path("data/epoch4_english_qwen"))
     parser.add_argument("--output-dir", type=Path, default=Path("runs/epoch6_engram_0.6b"))
@@ -378,9 +403,15 @@ def main() -> int:
         torch.cuda.empty_cache()
 
     # 3. Step-0 compressed core baseline
+    per_layer_ratios = _parse_per_layer_ratios(args.per_layer_mlp_ratios)
     print("\n=== [3/4] Step-0 Compressed Core Eval ===", flush=True)
     step0_model = _load_compressed_core(
-        args.model, args.checkpoint, args.mlp_param_ratio, dtype, device
+        args.model,
+        args.checkpoint,
+        args.mlp_param_ratio,
+        dtype,
+        device,
+        per_layer_ratios=per_layer_ratios,
     )
     _, non_emb = count_qwen3_params(step0_model)
     step0_eval = evaluate_spectral_model(
@@ -410,7 +441,12 @@ def main() -> int:
         name, train_core, use_engram = arm_specs[arm_key]
         print(f"\n=== [Arm {arm_key}] {name} (train_core={train_core}, engram={use_engram}) ===", flush=True)
         model = _load_compressed_core(
-            args.model, args.checkpoint, args.mlp_param_ratio, dtype, device
+            args.model,
+            args.checkpoint,
+            args.mlp_param_ratio,
+            dtype,
+            device,
+            per_layer_ratios=per_layer_ratios,
         )
         bridge: EngramBridge | None = None
         grafted: EngramGraftedQwen3 | None = None

@@ -1,5 +1,14 @@
 """Weight-space pruning, K-FAC spectral compression, latent+KL healing, and evaluation."""
 
+from pyrenoia.transplant.dissociation import (
+    CircuitImportance,
+    apply_circuit_dial,
+    build_asymmetric_mlp_ratios,
+    collect_circuit_importance,
+    rank_contrastive_circuits,
+    restore_dial_weights,
+    snapshot_dial_weights,
+)
 from pyrenoia.transplant.engram import (
     EngramBridge,
     EngramGraftedQwen3,
@@ -36,6 +45,7 @@ from pyrenoia.transplant.spectral_compress import (
 )
 
 __all__ = [
+    "CircuitImportance",
     "EngramBridge",
     "EngramGraftedQwen3",
     "FactorizedLinear",
@@ -44,9 +54,12 @@ __all__ = [
     "InMemoryEngramTable",
     "KFACFactors",
     "MicroHealConfig",
+    "apply_circuit_dial",
     "apply_kfac_spectral_filter",
     "apply_low_rank_compression",
+    "build_asymmetric_mlp_ratios",
     "build_packed_reasoning_pool",
+    "collect_circuit_importance",
     "collect_mlp_kfac",
     "compute_engram_ngram_hashes",
     "compute_kfac_eigendecomp",
@@ -64,7 +77,10 @@ __all__ = [
     "precompute_teacher_topk",
     "prune_qwen3_model",
     "prune_qwen3_width_pca",
+    "rank_contrastive_circuits",
+    "restore_dial_weights",
     "restore_mlp_weights",
+    "snapshot_dial_weights",
     "snapshot_mlp_weights",
     "token_f1",
 ]

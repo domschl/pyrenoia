@@ -95,6 +95,12 @@ def _load_engram_core(
     manifest = json.loads((ckpt_dir / "engram_core.json").read_text(encoding="utf-8"))
     base_model = str(manifest["base_model"])
     mlp_ratio = float(manifest.get("mlp_param_ratio", 0.50))
+    raw_per_layer = manifest.get("per_layer_mlp_ratios")
+    per_layer_ratios: dict[int, float] | list[float] | None = None
+    if isinstance(raw_per_layer, list):
+        per_layer_ratios = [float(x) for x in raw_per_layer]
+    elif isinstance(raw_per_layer, dict):
+        per_layer_ratios = {int(k): float(v) for k, v in raw_per_layer.items()}
     insert_layer = int(manifest.get("insert_layer", 1))
     dtype = torch.bfloat16 if device.type == "cuda" else torch.float32
 
@@ -109,7 +115,13 @@ def _load_engram_core(
     else:
         model = Qwen3ForCausalLM.from_pretrained(base_model, torch_dtype=dtype)
 
-    apply_low_rank_compression(model, mlp_param_ratio=mlp_ratio, method="plain_svd", device="cpu")
+    apply_low_rank_compression(
+        model,
+        mlp_param_ratio=mlp_ratio,
+        per_layer_ratios=per_layer_ratios,
+        method="plain_svd",
+        device="cpu",
+    )
     core_sd = torch.load(ckpt_dir / "core_state_dict.pt", map_location="cpu", weights_only=True)
     model.load_state_dict(core_sd)
     model = model.to(device)
